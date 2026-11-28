@@ -2330,10 +2330,8 @@ export async function probeGate(opts: ProbeGateOptions): Promise<boolean> {
   });
 
   const probeSendMessageTool = tool({
-    description: "决定回复。仅当你确实有独特且有价值的东西要说时才选这个。",
-    inputSchema: z.object({
-      text: z.string().describe("你打算说的话的草稿，供参考"),
-    }),
+    description: "放行主模型生成回复；仅当有独特且有价值的补充时选择。无需写草稿。",
+    inputSchema: z.object({}),
     execute: async () => {
       probedSend = true;
       return "探测通过，将使用完整模型生成回复";

@@ -252,18 +252,25 @@ describe("classification and lightweight generators", () => {
   });
 
   test("probe passes when send_message is selected and stays silent on model failure", async () => {
-    const positive = scripted([
-      async (call) => {
-        await runTool(call, "send_message", { text: "值得说" });
-        return result();
-      },
-    ]);
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => ({
+        content: [
+          { type: "tool-call", toolCallId: "probe", toolName: "send_message", input: "{}" },
+        ],
+        finishReason: { unified: "tool-calls", raw: undefined },
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 10, text: 10, reasoning: undefined },
+        },
+        warnings: [],
+      }),
+    });
     assert.equal(
       await probeGate({
         recentConversation: "聊天",
         candidateConversation: "候选",
         recentMembers: [],
-        dependencies: positive.dependencies,
+        dependencies: { generateText, models: { replyDeepseekFlash: model } },
       }),
       true,
     );
