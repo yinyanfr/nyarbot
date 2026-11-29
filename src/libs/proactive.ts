@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { z } from "zod/v4";
 import { containsTwitterStatusUrl, probeGate, generateAiTurn, type RichMediaRef } from "./ai.js";
 import {
   getHistory,
@@ -10,6 +12,18 @@ import config from "../configs/env.js";
 import { MAX_BUFFER_TEXT } from "../handlers/constants.js";
 import { getStickerEmojiByFileId } from "./stickers.js";
 import { groupRuntime } from "./group-runtime.js";
+
+const proactiveConfigOverrides = z
+  .strictObject({
+    proactiveCheckIntervalMs: z.int().min(1_000).max(2_147_483_647),
+    proactiveWindowMs: z.int().positive(),
+    proactiveMediumMessageThreshold: z.int().positive(),
+    proactiveHighMessageThreshold: z.int().positive(),
+    proactiveCooldownLowMs: z.int().nonnegative(),
+    proactiveCooldownMediumMs: z.int().nonnegative(),
+    proactiveCooldownHighMs: z.int().nonnegative(),
+  })
+  .partial();
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -130,8 +144,17 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
     logger: log,
     now,
   } = dependencies;
-  const CHECK_INTERVAL_MS = runtimeConfig.proactiveCheckIntervalMs;
-  const WINDOW_MS = runtimeConfig.proactiveWindowMs;
+  const activityDefaults = {
+    proactiveCheckIntervalMs: runtimeConfig.proactiveCheckIntervalMs,
+    proactiveWindowMs: runtimeConfig.proactiveWindowMs,
+    proactiveMediumMessageThreshold: runtimeConfig.proactiveMediumMessageThreshold,
+    proactiveHighMessageThreshold: runtimeConfig.proactiveHighMessageThreshold,
+    proactiveCooldownLowMs: runtimeConfig.proactiveCooldownLowMs,
+    proactiveCooldownMediumMs: runtimeConfig.proactiveCooldownMediumMs,
+    proactiveCooldownHighMs: runtimeConfig.proactiveCooldownHighMs,
+  };
+  let activity = activityDefaults;
+  let invalidConfigLogged = false;
   const MESSAGE_DELAY_MS = runtimeConfig.proactiveMessageDelayMs;
   const MAX_FAILURES = runtimeConfig.proactiveMaxFailures;
   let lastBotMessageTime = 0;
@@ -144,10 +167,34 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
   let lastFailureAt: number | null = null;
   let lastError: string | null = null;
 
+  async function refreshActivityConfig(path: string): Promise<void> {
+    try {
+      const raw = await readFile(path, "utf8").catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT") return "{}";
+        throw err;
+      });
+      const overrides = proactiveConfigOverrides.parse(JSON.parse(raw));
+      // JSON has no undefined values, so omitted keys inherit the environment defaults.
+      const next = { ...activityDefaults, ...overrides } as typeof activityDefaults;
+      if (next.proactiveHighMessageThreshold <= next.proactiveMediumMessageThreshold) {
+        throw new Error("High activity threshold must exceed medium activity threshold");
+      }
+      activity = next;
+      invalidConfigLogged = false;
+    } catch {
+      if (!invalidConfigLogged) {
+        log.warn("proactive: cannot load activity config; keeping previous settings");
+        invalidConfigLogged = true;
+      }
+    }
+  }
+
   function getCooldownMs(activityCount: number): number {
-    if (activityCount >= 7) return runtimeConfig.proactiveCooldownHighMs;
-    if (activityCount >= 3) return runtimeConfig.proactiveCooldownMediumMs;
-    return runtimeConfig.proactiveCooldownLowMs;
+    if (activityCount >= activity.proactiveHighMessageThreshold)
+      return activity.proactiveCooldownHighMs;
+    if (activityCount >= activity.proactiveMediumMessageThreshold)
+      return activity.proactiveCooldownMediumMs;
+    return activity.proactiveCooldownLowMs;
   }
 
   // ---------------------------------------------------------------------------
@@ -176,13 +223,14 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
   }
 
   function getNextCheckDelayMs(): number {
-    if (consecutiveFailures === 0) return CHECK_INTERVAL_MS;
+    const interval = activity.proactiveCheckIntervalMs;
+    if (consecutiveFailures === 0) return interval;
 
     const boundedFailureCount = Math.min(
       consecutiveFailures,
       Math.max(1, Math.floor(MAX_FAILURES)),
     );
-    return Math.min(CHECK_INTERVAL_MS * 2 ** (boundedFailureCount - 1), 2_147_483_647);
+    return Math.min(interval * 2 ** (boundedFailureCount - 1), 2_147_483_647);
   }
 
   function scheduleNextCheck(callbacks: ProactiveCallbacks, delayMs: number): void {
@@ -202,7 +250,12 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
     let failed = false;
 
     try {
+      if (runtimeConfig.proactiveConfigPath) {
+        await refreshActivityConfig(runtimeConfig.proactiveConfigPath);
+        if (stopped) return;
+      }
       const currentTime = now();
+      const windowMs = activity.proactiveWindowMs;
       const history = loadHistory(runtimeConfig.tgGroupId);
       let latestBotIndex = -1;
       for (let i = history.length - 1; i >= 0; i--) {
@@ -212,14 +265,14 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
         }
       }
       const latestBotHistoryTime = latestBotIndex >= 0 ? history[latestBotIndex]!.timestamp : 0;
-      const recentWindow = history.filter((entry) => entry.timestamp > currentTime - WINDOW_MS);
+      const recentWindow = history.filter((entry) => entry.timestamp > currentTime - windowMs);
       const referenceHistory =
-        latestBotIndex >= 0 && latestBotHistoryTime <= currentTime - WINDOW_MS
+        latestBotIndex >= 0 && latestBotHistoryTime <= currentTime - windowMs
           ? [history[latestBotIndex]!, ...recentWindow]
           : recentWindow;
       const recentHistory = history
         .slice(latestBotIndex + 1)
-        .filter((entry) => entry.timestamp > currentTime - WINDOW_MS);
+        .filter((entry) => entry.timestamp > currentTime - windowMs);
       const candidateHistory = recentHistory.filter((entry) => !containsStatusUrl(entry.text));
       const safeReferenceHistory = referenceHistory.filter(
         (entry) => entry.uid === "bot" || !containsStatusUrl(entry.text),
@@ -306,7 +359,7 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
 
         // Collect recent bot messages for human-likeness feedback
         const recentBotMessages = history
-          .filter((entry) => entry.timestamp > currentTime - WINDOW_MS && entry.uid === "bot")
+          .filter((entry) => entry.timestamp > currentTime - windowMs && entry.uid === "bot")
           .map((e) => e.text)
           .slice(-5);
 
@@ -498,7 +551,7 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
   function startProactiveChecker(callbacks: ProactiveCallbacks): void {
     if (timer || running) return;
     stopped = false;
-    scheduleNextCheck(callbacks, CHECK_INTERVAL_MS);
+    scheduleNextCheck(callbacks, activity.proactiveCheckIntervalMs);
   }
 
   /**

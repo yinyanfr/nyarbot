@@ -69,11 +69,30 @@
   `RUNTIME_RETAIN_RECENT_EVENTS`（40）
 - `PROACTIVE_CHECK_INTERVAL_MS`、`PROACTIVE_WINDOW_MS`、`PROACTIVE_MESSAGE_DELAY_MS`、
   `PROACTIVE_MAX_FAILURES`、`PROACTIVE_COOLDOWN_HIGH_MS`、
-  `PROACTIVE_COOLDOWN_MEDIUM_MS`、`PROACTIVE_COOLDOWN_LOW_MS`
+  `PROACTIVE_COOLDOWN_MEDIUM_MS`、`PROACTIVE_COOLDOWN_LOW_MS`、
+  `PROACTIVE_MEDIUM_MESSAGE_THRESHOLD`（3）、`PROACTIVE_HIGH_MESSAGE_THRESHOLD`（7）
 - `DIARY_CHECK_INTERVAL_MS`
 - `WORDCLOUD_CHECK_INTERVAL_MS`（`60000`）
 
 `DATABASE_BACKUP_PASSPHRASE` 是启动必填项。必须与数据库和加密归档分开保管；丢失口令后备份无法恢复。
+
+### 运行中调整主动发言
+
+设置 `PROACTIVE_CONFIG_PATH=data/proactive.json` 后，主动发言检查会读取该 JSON 文件。Docker 部署可直接在宿主机的 `data/` 下编辑它。文件优先于环境变量，省略字段或移除文件会回到环境变量及默认值；无效配置会保留上次有效值。
+
+```json
+{
+  "proactiveCheckIntervalMs": 15000,
+  "proactiveWindowMs": 180000,
+  "proactiveMediumMessageThreshold": 3,
+  "proactiveHighMessageThreshold": 7,
+  "proactiveCooldownLowMs": 150000,
+  "proactiveCooldownMediumMs": 120000,
+  "proactiveCooldownHighMs": 90000
+}
+```
+
+高活跃门槛必须大于中活跃门槛，检查间隔至少为 1000 毫秒。编辑文件后在下一次检查生效；修改 `.env` 则需重建容器。
 
 ## 统一 SQLite 存储
 
