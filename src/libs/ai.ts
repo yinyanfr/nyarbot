@@ -2313,10 +2313,6 @@ export async function probeGate(opts: ProbeGateOptions): Promise<boolean> {
     candidateConversation,
   );
 
-  // Lightweight version of the late-binding prompt for probe context
-  const lateBinding =
-    "<probe_context><mention_state>not_directly_mentioned</mention_state><task>浏览群聊并判断是否值得回复</task><default>大部分时候选择 dismiss</default><allow>仅当有独特且有趣的补充时调用 send_message</allow></probe_context>";
-
   let probedDismiss = false;
   let probedSend = false;
 
@@ -2330,7 +2326,7 @@ export async function probeGate(opts: ProbeGateOptions): Promise<boolean> {
   });
 
   const probeSendMessageTool = tool({
-    description: "放行主模型生成回复；仅当有独特且有价值的补充时选择。无需写草稿。",
+    description: "有具体切入点，能自然接话时放行主模型。无需写草稿。",
     inputSchema: z.object({}),
     execute: async () => {
       probedSend = true;
@@ -2347,7 +2343,7 @@ export async function probeGate(opts: ProbeGateOptions): Promise<boolean> {
     {
       role: "user" as const,
       content: sanitizePromptText(
-        `${probeContext}\n\n${lateBinding}\n\n请浏览以下群聊记录，决定是否有值得回复的内容。`,
+        `${probeContext}\n\n你没有被直接点名。请从本次候选消息中判断有没有自然接话的机会，只选择一个工具，不写正文。`,
       ),
     },
   ];

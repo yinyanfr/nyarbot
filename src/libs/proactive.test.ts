@@ -16,6 +16,7 @@ Object.assign(process.env, {
 });
 
 const { createProactiveChecker } = await import("./proactive.js");
+const { loadConfig } = await import("../configs/env.js");
 
 const clock = Date.parse("2026-08-12T12:00:00Z");
 
@@ -284,6 +285,28 @@ test("cooldown suppresses proactive output after recent bot activity", async () 
   await recentBot.checker.checkNow(callbacks());
   assert.equal(recentBot.turns.length, 0);
   recentBot.checker.stopProactiveChecker();
+});
+
+test("an isolated message after a bot reply can reach the probe before it expires", async () => {
+  const env = { ...process.env };
+  delete env.PROACTIVE_WINDOW_MS;
+  delete env.PROACTIVE_COOLDOWN_LOW_MS;
+  const config = loadConfig(env);
+  const f = fixture({
+    history: [
+      entry({ uid: "bot", timestamp: clock - 165_000 }),
+      entry({ timestamp: clock - 160_000 }),
+    ],
+    config: {
+      proactiveWindowMs: config.proactiveWindowMs,
+      proactiveCooldownLowMs: config.proactiveCooldownLowMs,
+    },
+  });
+  const cb = callbacks();
+  f.checker.startProactiveChecker(cb);
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 1);
+  f.checker.stopProactiveChecker();
 });
 
 test("drops a completed model result when conversation changes during generation", async () => {
