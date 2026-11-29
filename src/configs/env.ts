@@ -120,6 +120,19 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
         "Invalid MEMORY_EMBEDDING_URL: use an HTTP(S) endpoint without credentials, query or fragment",
       );
     }
+    const proactiveMediumMessageThreshold = parsePositiveIntegerEnv(
+      "PROACTIVE_MEDIUM_MESSAGE_THRESHOLD",
+      3,
+    );
+    const proactiveHighMessageThreshold = parsePositiveIntegerEnv(
+      "PROACTIVE_HIGH_MESSAGE_THRESHOLD",
+      7,
+    );
+    if (proactiveHighMessageThreshold <= proactiveMediumMessageThreshold) {
+      throw new Error(
+        "PROACTIVE_HIGH_MESSAGE_THRESHOLD must exceed PROACTIVE_MEDIUM_MESSAGE_THRESHOLD",
+      );
+    }
     return {
       botUsername: requireEnv("BOT_USERNAME"),
       botPersonaName: process.env.BOT_PERSONA_NAME ?? "にゃる",
@@ -166,11 +179,14 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
       databaseBackupPath: process.env.DATABASE_BACKUP_PATH ?? "data/backups",
       proactiveCheckIntervalMs: parseNumberEnv("PROACTIVE_CHECK_INTERVAL_MS", 15_000),
       proactiveWindowMs: parseNumberEnv("PROACTIVE_WINDOW_MS", 3 * 60 * 1000),
+      proactiveConfigPath: env.PROACTIVE_CONFIG_PATH || "",
+      proactiveMediumMessageThreshold,
+      proactiveHighMessageThreshold,
       proactiveMessageDelayMs: parseNumberEnv("PROACTIVE_MESSAGE_DELAY_MS", 400),
       proactiveMaxFailures: parseNumberEnv("PROACTIVE_MAX_FAILURES", 5),
       proactiveCooldownHighMs: parseNumberEnv("PROACTIVE_COOLDOWN_HIGH_MS", 90_000),
-      proactiveCooldownMediumMs: parseNumberEnv("PROACTIVE_COOLDOWN_MEDIUM_MS", 180_000),
-      proactiveCooldownLowMs: parseNumberEnv("PROACTIVE_COOLDOWN_LOW_MS", 360_000),
+      proactiveCooldownMediumMs: parseNumberEnv("PROACTIVE_COOLDOWN_MEDIUM_MS", 120_000),
+      proactiveCooldownLowMs: parseNumberEnv("PROACTIVE_COOLDOWN_LOW_MS", 150_000),
       botMessageDelayMs: parseNumberEnv("BOT_MESSAGE_DELAY_MS", 400),
       runtimeInitialDelayMs: parseNumberEnv("RUNTIME_INITIAL_DELAY_MS", 5_000),
       runtimeTypingExtendMs: parseNumberEnv("RUNTIME_TYPING_EXTEND_MS", 5_000),

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import type { HistoryEntry } from "./conversation-buffer.js";
 import type { ProactiveCallbacks, ProactiveDependencies } from "./proactive.js";
@@ -16,6 +19,7 @@ Object.assign(process.env, {
 });
 
 const { createProactiveChecker } = await import("./proactive.js");
+const { loadConfig } = await import("../configs/env.js");
 
 const clock = Date.parse("2026-08-12T12:00:00Z");
 
@@ -60,6 +64,8 @@ function fixture(options: {
       ...awaitConfig(),
       proactiveCheckIntervalMs: 1_000,
       proactiveWindowMs: 60_000,
+      proactiveMediumMessageThreshold: 3,
+      proactiveHighMessageThreshold: 7,
       proactiveMessageDelayMs: 200,
       proactiveCooldownLowMs: 0,
       proactiveCooldownMediumMs: 0,
@@ -284,6 +290,64 @@ test("cooldown suppresses proactive output after recent bot activity", async () 
   await recentBot.checker.checkNow(callbacks());
   assert.equal(recentBot.turns.length, 0);
   recentBot.checker.stopProactiveChecker();
+});
+
+test("an isolated message after a bot reply can reach the probe before it expires", async () => {
+  const env = { ...process.env };
+  delete env.PROACTIVE_WINDOW_MS;
+  delete env.PROACTIVE_COOLDOWN_LOW_MS;
+  const config = loadConfig(env);
+  const f = fixture({
+    history: [
+      entry({ uid: "bot", timestamp: clock - 165_000 }),
+      entry({ timestamp: clock - 160_000 }),
+    ],
+    config: {
+      proactiveWindowMs: config.proactiveWindowMs,
+      proactiveCooldownLowMs: config.proactiveCooldownLowMs,
+    },
+  });
+  const cb = callbacks();
+  f.checker.startProactiveChecker(cb);
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 1);
+  f.checker.stopProactiveChecker();
+});
+
+test("reloads activity thresholds while running and keeps the last valid settings", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "nyarbot-proactive-"));
+  const path = join(directory, "activity.json");
+  const f = fixture({
+    history: [entry({ uid: "bot", timestamp: clock - 5_000 }), entry(), entry()],
+    probe: async () => false,
+    config: {
+      proactiveConfigPath: path,
+      proactiveCooldownLowMs: 10_000,
+      proactiveCooldownMediumMs: 4_000,
+    },
+  });
+  const cb = callbacks();
+  f.checker.startProactiveChecker(cb);
+  t.after(async () => {
+    f.checker.stopProactiveChecker();
+    await rm(path, { force: true });
+    await rmdir(directory);
+  });
+
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 0);
+
+  await writeFile(path, JSON.stringify({ proactiveMediumMessageThreshold: 2 }));
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 1);
+
+  await writeFile(path, JSON.stringify({ proactiveMediumMessageThreshold: 8 }));
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 2);
+
+  await rm(path);
+  await f.checker.checkNow(cb);
+  assert.equal(f.probes.length, 2);
 });
 
 test("drops a completed model result when conversation changes during generation", async () => {
