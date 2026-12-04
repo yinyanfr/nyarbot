@@ -24,6 +24,7 @@ const CANVAS_SIZE = 1024;
 const WORDCLOUD_MAX_RETRY_ATTEMPTS = 3;
 const WORDCLOUD_RETRY_DELAY_MS = 1200;
 const MAX_WORDS = 80;
+const MAX_SINGLE_MESSAGE_WORDS = 3;
 const MAX_LAYOUT_ATTEMPTS = 2200;
 const MIN_FONT_SIZE = 36;
 const MAX_FONT_SIZE = 190;
@@ -435,8 +436,9 @@ export function normalizeToken(token: string): string | null {
 }
 
 export function getTokenRankingWeight(token: string, count: number): number {
+  if (!isMostlyCjk(token)) return count;
   const length = Array.from(token).length;
-  if (isMostlyCjk(token) && length === 1) {
+  if (length === 1) {
     if (!SINGLE_CHAR_KEEP_WORDS.has(token) && count < 3) return 0;
     const baseMultiplier = SINGLE_CHAR_KEEP_WORDS.has(token) ? 0.4 : 0.22;
     const frequencyBoost = count >= 8 ? 1.15 : count >= 5 ? 1.05 : 1;
@@ -512,18 +514,24 @@ export function buildVerticalLayoutIndexSet(
 }
 
 export function buildWordFrequencies(texts: string[]): { text: string; sizeWeight: number }[] {
-  const counts = new Map<string, number>();
-  for (const text of texts) {
+  const counts = new Map<string, { count: number; firstMessageIndex: number }>();
+  for (const [messageIndex, text] of texts.entries()) {
     const uniqueTokens = new Set(extractTokens(text));
     for (const token of uniqueTokens) {
-      counts.set(token, (counts.get(token) ?? 0) + 1);
+      const existing = counts.get(token);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(token, { count: 1, firstMessageIndex: messageIndex });
+      }
     }
   }
 
   const ranked = Array.from(counts.entries())
-    .map(([text, count]) => ({
+    .map(([text, { count, firstMessageIndex }]) => ({
       text,
       count,
+      firstMessageIndex,
       rankWeight: getTokenRankingWeight(text, count),
       sizeWeight: getTokenSizeWeight(text, count),
     }))
@@ -534,9 +542,18 @@ export function buildWordFrequencies(texts: string[]): { text: string; sizeWeigh
       return a.text.localeCompare(b.text, "zh-CN");
     });
 
-  const wordLimit = Math.min(MAX_WORDS, getWordLimit(ranked.length));
+  // Keep recurring topics, but stop any one message from supplying most of the one-off words.
+  const singleMessageWordCounts = new Map<number, number>();
+  const candidates = ranked.filter(({ count, firstMessageIndex }) => {
+    if (count > 1) return true;
+    const selected = singleMessageWordCounts.get(firstMessageIndex) ?? 0;
+    if (selected >= MAX_SINGLE_MESSAGE_WORDS) return false;
+    singleMessageWordCounts.set(firstMessageIndex, selected + 1);
+    return true;
+  });
+  const wordLimit = Math.min(MAX_WORDS, getWordLimit(candidates.length));
 
-  return ranked
+  return candidates
     .slice(0, wordLimit)
     .sort((a, b) => {
       if (b.sizeWeight !== a.sizeWeight) return b.sizeWeight - a.sizeWeight;
