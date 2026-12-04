@@ -82,6 +82,7 @@ test("token normalization and ranking reject noise and favor meaningful phrases"
   assert.equal(wordcloud.getTokenRankingWeight("中", 5), 5 * 0.22 * 1.05);
   assert.equal(wordcloud.getTokenRankingWeight("词云", 2), 2 * 1.12);
   assert.equal(wordcloud.getTokenRankingWeight("词云图", 2), 2 * 1.2);
+  assert.equal(wordcloud.getTokenRankingWeight("typescript", 2), 2);
   assert.equal(wordcloud.getTokenSizeWeight("猫", 2), 2 * 0.58);
 });
 
@@ -103,6 +104,29 @@ test("frequency ranking deduplicates each message and limits low-value words", (
   const ranked = wordcloud.buildWordFrequencies(["词云 词云 测试", "词云 测试", "typescript"]);
   assert.ok(ranked.some((word) => word.text.includes("词云")));
   assert.ok(ranked.every((word) => word.sizeWeight > 0));
+});
+
+test("one long French message cannot crowd out separate Chinese conversations", () => {
+  const ranked = wordcloud.buildWordFrequencies([
+    "promenade promenade demain jardin terrasse montagne dimanche chocolat fromage boulangerie",
+    "咖啡店",
+    "猫咪",
+    "动画片",
+    "自行车",
+    "图书馆",
+    "词云 词云",
+    "词云 promenade",
+  ]);
+
+  const mostlyHan = ranked.filter(({ text }) => /\p{Script=Han}/u.test(text));
+  const latin = ranked.filter(({ text }) => /^[a-z]+$/u.test(text));
+  assert.equal(mostlyHan.length, 6);
+  assert.equal(latin.length, 4);
+  assert.deepEqual(
+    ranked.find(({ text }) => text === "promenade"),
+    { text: "promenade", sizeWeight: 2 },
+  );
+  assert.deepEqual(ranked[0], { text: "词云", sizeWeight: 2 });
 });
 
 test("layout is bounded and non-colliding, with a small real canvas PNG integration", () => {
