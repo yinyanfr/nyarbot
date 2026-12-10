@@ -4,6 +4,8 @@ import { APICallError, RetryError, generateText, type LanguageModel } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { VideoReadError } from "./video.js";
 import type { UserMemory } from "./user-memory.js";
+import { MemoryBudgetExceededError } from "../services/user-memory.js";
+import { logger } from "./logger.js";
 import {
   aiTestHelpers,
   classifyMessage,
@@ -54,6 +56,7 @@ function scripted(
     calls,
     dependencies: {
       models,
+      buildBotRulesContext: () => "",
       recallUserMemories: async () => [],
       generateText: (async (call: GenerateCall) => {
         calls.push(call);
@@ -109,6 +112,78 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 }
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
+
+test("approved bot rules are loaded fresh as trusted context without changing static prefix", async () => {
+  const fake = scripted([() => result(), () => result()]);
+  let rules = "<approved_bot_rules>自称猫</approved_bot_rules>";
+  fake.dependencies.buildBotRulesContext = () => rules;
+  await turn(fake.dependencies);
+  rules = "";
+  await turn(fake.dependencies);
+  const first = fake.calls[0]?.system as { role: string; content: string }[];
+  assert.equal(first[1]?.content, "<approved_bot_rules>自称猫</approved_bot_rules>");
+  assert.equal(first[0]?.content, fake.calls[1]?.system);
+});
+
+test("rule tools require trusted per-update capabilities and do not mutate on retries", async () => {
+  let saves = 0,
+    retractions = 0;
+  const ruleActions: NonNullable<GenerateOptions["ruleActions"]> = {
+    save: async () => {
+      saves++;
+      return "等待管理员按钮确认";
+    },
+    retract: async () => {
+      retractions++;
+      return "已撤销";
+    },
+  };
+  const draft = { content: "先验证", reason: "纠正", quote: "先验证", category: "general" };
+  const outputs: string[] = [];
+  const fake = scripted(
+    Array.from({ length: 4 }, () => async (call: GenerateCall) => {
+      outputs.push(String(await runTool(call, "saveBotRule", draft)));
+      outputs.push(String(await runTool(call, "retractBotRule", { id: "old" })));
+      return result();
+    }),
+  );
+  await turn(fake.dependencies);
+  await turn(fake.dependencies, { ruleActions });
+  await turn(fake.dependencies, { ruleActions, isRetryTurn: true });
+  await turn(fake.dependencies, { ruleActions, allowPersistentTools: false });
+  assert.equal(saves, 1);
+  assert.equal(retractions, 1);
+  assert.match(outputs[2]!, /等待管理员/);
+});
+
+test("CodeAct is gated and cleaned up even if the main model fails", async () => {
+  let executions = 0,
+    closed = 0;
+  const fake = scripted([
+    async (call) => {
+      await runTool(call, "codeact", { command: "echo 42" });
+      return result();
+    },
+    async (call) => {
+      await runTool(call, "codeact", { command: "echo 42" });
+      throw new Error("model failed");
+    },
+  ]);
+  fake.dependencies.createCodeActSession = () => ({
+    execute: async () => {
+      executions++;
+      return { exitCode: 0, stdout: "42", stderr: "", truncated: false };
+    },
+    close: async () => {
+      closed++;
+    },
+  });
+  await turn(fake.dependencies, { allowRichContentTools: false });
+  assert.equal(executions, 0);
+  await assert.rejects(turn(fake.dependencies, { allowRichContentTools: true }), /model failed/);
+  assert.equal(executions, 1);
+  assert.equal(closed, 2);
+});
 
 describe("classification and lightweight generators", () => {
   test("classifies valid JSON and defaults on invalid JSON or errors", async () => {
@@ -551,6 +626,9 @@ describe("main turn architecture", () => {
         "readVideo",
         "webSearch",
         "startSubagent",
+        "codeact",
+        "saveBotRule",
+        "retractBotRule",
       ]);
       const prepareStep = call.prepareStep as
         | ((options: { stepNumber: number }) => Promise<undefined>)
@@ -639,6 +717,32 @@ describe("main turn architecture", () => {
     assert.match(writes[4]!, /可见群友/);
     assert.match(writes[5]!, /快速回复模式/);
     assert.match(writes[6]!, /重试轮/);
+  });
+
+  test("memory budget rejection is informational and explains that nothing was saved", async (t) => {
+    const info = t.mock.method(logger, "info", () => undefined);
+    const error = t.mock.method(logger, "error", () => undefined);
+    const warn = t.mock.method(logger, "warn", () => undefined);
+    let output = "";
+    const fake = scripted([
+      async (call) => {
+        output = String(await runTool(call, "saveMemory", { uid: "1", memory: "事实" }));
+        return result();
+      },
+    ]);
+    fake.dependencies.saveUserMemory = async () => {
+      throw new MemoryBudgetExceededError();
+    };
+    await turn(fake.dependencies);
+    assert.match(output, /未保存.*预算/);
+    assert.match(output, /不要.*提高重要性或重复提交/);
+    assert.ok(
+      info.mock.calls.some(
+        ({ arguments: args }) => args[1] === "saveMemory skipped by retention policy",
+      ),
+    );
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
   });
 
   test("persistent tool failures are returned to the model instead of escaping", async () => {

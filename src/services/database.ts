@@ -308,6 +308,30 @@ function migrate(db: SqliteDatabase): void {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value;
       `);
     }
+    if (currentVersion < 6) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bot_rules (
+          id TEXT PRIMARY KEY,
+          content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 300),
+          category TEXT NOT NULL CHECK(category IN ('general', 'persona')),
+          reason TEXT NOT NULL,
+          source_uid TEXT NOT NULL,
+          source_chat TEXT NOT NULL,
+          source_message INTEGER NOT NULL,
+          source_quote TEXT NOT NULL,
+          supersedes_id TEXT REFERENCES bot_rules(id),
+          status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'rejected', 'retracted', 'superseded')),
+          created_at INTEGER NOT NULL,
+          decided_at INTEGER,
+          decided_by TEXT,
+          notified_message INTEGER,
+          active_notification INTEGER
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS idx_bot_rules_status ON bot_rules(status, created_at);
+        INSERT INTO schema_metadata (key, value) VALUES ('schema_version', '6')
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+      `);
+    }
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   })();
 }

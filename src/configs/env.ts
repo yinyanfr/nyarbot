@@ -142,6 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
       telegramApiRoot,
       telegramLocalFileDirectory,
       tgAdminUid: process.env.TG_ADMIN_UID!,
+      codeactSocketPath: process.env.CODEACT_SOCKET_PATH ?? "",
       tgGroupId: process.env.TG_GROUP_ID!,
       tgDiaryChannelId: process.env.TG_DIARY_CHANNEL_ID ?? "",
       deepseekApiKey: process.env.DEEPSEEK_API_KEY!,

@@ -1,0 +1,233 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+
+const OUTPUT_LIMIT = 24_000;
+export const SANDBOX_IMAGE = "nyarbot-codeact:local";
+
+export function sandboxArgs(id: string): string[] {
+  return [
+    "run",
+    "--detach",
+    "--rm",
+    "--pull=never",
+    "--name",
+    `nyarbot-codeact-${id}`,
+    "--label",
+    "nyarbot.codeact=true",
+    "--runtime=runsc",
+    "--network=none",
+    "--read-only",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user=65534:65534",
+    "--memory=2g",
+    "--memory-swap=2g",
+    "--cpus=1",
+    "--pids-limit=64",
+    "--ulimit=nofile=256:256",
+    "--ulimit=fsize=67108864:67108864",
+    "--tmpfs=/work:rw,nosuid,nodev,size=2g,mode=1777",
+    "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+    "--workdir=/work",
+    "--env=HOME=/work",
+    "--env=OPENBLAS_NUM_THREADS=1",
+    "--env=OMP_NUM_THREADS=1",
+    SANDBOX_IMAGE,
+    "sleep",
+    "180",
+  ];
+}
+
+export async function runDocker(args: string[], input = "", timeoutMs = 30_000) {
+  return new Promise<{ exitCode: number; stdout: string; stderr: string; truncated: boolean }>(
+    (resolve, reject) => {
+      const child = spawn("docker", args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/" },
+      });
+      let stdout = "",
+        stderr = "",
+        size = 0,
+        truncated = false,
+        timedOut = false;
+      const append = (chunk: Buffer, stream: "stdout" | "stderr") => {
+        const remaining = Math.max(0, OUTPUT_LIMIT - size);
+        const text = chunk.subarray(0, remaining).toString();
+        size += chunk.length;
+        if (stream === "stdout") stdout += text;
+        else stderr += text;
+        if (size > OUTPUT_LIMIT) truncated = true;
+      };
+      child.stdout.on("data", (chunk: Buffer) => append(chunk, "stdout"));
+      child.stderr.on("data", (chunk: Buffer) => append(chunk, "stderr"));
+      child.stdin.on("error", () => undefined);
+      child.on("error", reject);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, timeoutMs);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (timedOut) reject(new Error("沙盒执行超时，环境已失效"));
+        else resolve({ exitCode: code ?? -1, stdout, stderr, truncated });
+      });
+      child.stdin.end(input);
+    },
+  );
+}
+
+export function createCodeActBroker(run = runDocker) {
+  const sessions = new Map<
+    string,
+    {
+      busy: boolean;
+      timer: NodeJS.Timeout;
+      closing: boolean;
+      retryDelayMs: number;
+      destroying?: Promise<void>;
+    }
+  >();
+  let creating = false;
+  let stopping = false;
+  let creationFinished: Promise<void> = Promise.resolve();
+  async function destroy(id: string) {
+    const session = sessions.get(id);
+    if (!session) return;
+    if (session.destroying) return session.destroying;
+    session.closing = true;
+    clearTimeout(session.timer);
+    // Keep the slot occupied until Docker confirms removal.
+    session.destroying = (async () => {
+      try {
+        const result = await run(["rm", "--force", `nyarbot-codeact-${id}`], "", 10_000);
+        if (result.exitCode !== 0) {
+          // Auto-removal can race with rm. Only confirmed absence releases the slot;
+          // "removal already in progress" and daemon failures must keep retrying.
+          const state = await run(["inspect", `nyarbot-codeact-${id}`], "", 2_000);
+          if (state.exitCode === 0 || !state.stderr.includes("No such object:"))
+            throw new Error("沙盒清理失败");
+        }
+        sessions.delete(id);
+      } catch (err) {
+        if (!stopping) {
+          session.timer = setTimeout(() => {
+            void destroy(id).catch(() => undefined);
+          }, session.retryDelayMs);
+          session.retryDelayMs = Math.min(session.retryDelayMs * 2, 30_000);
+        }
+        throw err;
+      } finally {
+        delete session.destroying;
+      }
+    })();
+    return session.destroying;
+  }
+  async function dispatch(body: Record<string, unknown>) {
+    if (stopping) throw new Error("沙盒代理正在关闭");
+    if (body.action === "create") {
+      if (creating || sessions.size) throw new Error("沙盒正在使用，请稍后重试");
+      creating = true;
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        void destroy(id).catch(() => undefined);
+      }, 180_000);
+      sessions.set(id, { busy: true, timer, closing: false, retryDelayMs: 1_000 });
+      try {
+        const work = run(sandboxArgs(id));
+        creationFinished = work.then(
+          () => undefined,
+          () => undefined,
+        );
+        const result = await work;
+        if (result.exitCode !== 0) throw new Error("隔离沙盒启动失败；请检查 runsc 和预构建镜像");
+        sessions.get(id)!.busy = false;
+        return { id };
+      } catch (err) {
+        await destroy(id).catch(() => undefined);
+        throw err;
+      } finally {
+        creating = false;
+      }
+    }
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("沙盒已失效");
+    if (body.action === "destroy") {
+      await destroy(id);
+      return { ok: true };
+    }
+    if (!sessions.has(id)) throw new Error("沙盒已失效");
+    if (
+      body.action !== "execute" ||
+      typeof body.command !== "string" ||
+      !body.command.trim() ||
+      Buffer.byteLength(body.command) > 16_000
+    )
+      throw new Error("无效执行请求");
+    const session = sessions.get(id)!;
+    if (session.closing) throw new Error("沙盒已失效，正在清理");
+    if (session.busy) throw new Error("沙盒正在执行");
+    session.busy = true;
+    try {
+      // Model input is stdin, never a host shell command or Docker argument.
+      const result = await run(
+        ["exec", "-i", `nyarbot-codeact-${id}`, "sh", "-s"],
+        body.command,
+        25_000,
+      );
+      const state = await run(
+        ["inspect", "--format={{.State.Running}}", `nyarbot-codeact-${id}`],
+        "",
+        2_000,
+      ).catch(() => undefined);
+      if (
+        session.closing ||
+        !sessions.has(id) ||
+        !state ||
+        state.exitCode !== 0 ||
+        state.stdout.trim() !== "true"
+      )
+        throw new Error("沙盒已终止或状态无法确认，环境已失效");
+      return result;
+    } catch (err) {
+      await destroy(id).catch(() => undefined);
+      throw err;
+    } finally {
+      session.busy = false;
+    }
+  }
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== "POST" || req.url !== "/") throw new Error("无效请求");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        const data = Buffer.from(chunk as Uint8Array);
+        size += data.length;
+        if (size > 20_000) throw new Error("请求过大");
+        chunks.push(data);
+      }
+      const result = await dispatch(
+        JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>,
+      );
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
+    } catch (err) {
+      res
+        .writeHead(400, { "content-type": "application/json" })
+        .end(JSON.stringify({ error: err instanceof Error ? err.message : "沙盒失败" }));
+    }
+  });
+  server.requestTimeout = 40_000;
+  server.headersTimeout = 5_000;
+  server.maxConnections = 16;
+  server.keepAliveTimeout = 1_000;
+  return {
+    server,
+    dispatch,
+    async close() {
+      stopping = true;
+      await creationFinished;
+      await Promise.all([...sessions.keys()].map(destroy));
+    },
+  };
+}

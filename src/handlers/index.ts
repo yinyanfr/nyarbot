@@ -61,6 +61,8 @@ import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
 import { getDismissRetryCount } from "./ai-dispatch.js";
 import { telegramSignal } from "../libs/abort.js";
+import { notifyActiveRule, notifyRuleCandidate, setupBotRuleHandlers } from "./bot-rules.js";
+import { proposeBotRule, retractBotRule } from "../services/bot-rules.js";
 import {
   formatRollResult,
   parseRollCommand,
@@ -829,7 +831,46 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
       // Build the base systemHint, appending the mandatory-reply hint for
       // retries when the user explicitly triggered the bot.
       let currentHint = systemHint;
+      const ruleMessage = ctx.msg;
+      const ruleActions =
+        ruleMessage?.from && !ruleMessage.sender_chat && !isForwardedMessage(ruleMessage)
+          ? {
+              save: async (draft: Parameters<typeof proposeBotRule>[1]) => {
+                const rule = proposeBotRule(
+                  {
+                    uid: String(ruleMessage.from!.id),
+                    chatId: String(ruleMessage.chat.id),
+                    messageId: ruleMessage.message_id,
+                    text: ruleMessage.text ?? ruleMessage.caption ?? "",
+                  },
+                  draft,
+                );
+                if (rule.status === "pending") {
+                  try {
+                    await notifyRuleCandidate(ctx.api, rule, abortSignal);
+                  } catch (err) {
+                    logger.warn({ err, ruleId: rule.id }, "rule candidate DM failed");
+                    return "候选已保存但管理员通知失败，尚未生效；管理员可用 /rules 恢复审核";
+                  }
+                }
+                if (rule.status === "active") {
+                  try {
+                    await notifyActiveRule(ctx.api, rule, abortSignal);
+                  } catch (err) {
+                    logger.warn({ err, ruleId: rule.id }, "active rule DM failed");
+                    return "长期规则已生效，但管理员私聊通知失败；管理员可用 /longmemory 查看和撤销";
+                  }
+                }
+                return rule.status === "active"
+                  ? "长期规则已保存并生效"
+                  : "已私聊管理员等待按钮确认，尚未生效";
+              },
+              retract: async (id: string) =>
+                retractBotRule(id, String(ruleMessage.from!.id)) ? "已撤销" : "未找到有效规则",
+            }
+          : undefined;
       let result = await dependencies.generateAiTurn({
+        ...(ruleActions ? { ruleActions } : {}),
         userContext: user,
         userMessage,
         recentConversation,
@@ -1243,6 +1284,7 @@ export function setupHandlers(
   const dependencies = { ...defaultHandlerDependencies, ...overrides };
   const botUsername = botInfo.username || config.botUsername;
   const botId = botInfo.id;
+  setupBotRuleHandlers(bot);
 
   async function queueCommand(
     ctx: BotContext,

@@ -238,19 +238,21 @@ export function createProductionApplication(
     text: string,
     signal?: AbortSignal,
     keyboard?: InlineKeyboard,
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     const parts = telegramMessageParts(text, dependencies.formatForTelegramHtml(text));
+    let firstMessageId: number | undefined;
     for (const [index, part] of parts.entries()) {
       signal?.throwIfAborted();
       const options = keyboard && index === parts.length - 1 ? { reply_markup: keyboard } : {};
       if (part.html !== undefined) {
         try {
-          await bot.api.sendMessage(
+          const message = await bot.api.sendMessage(
             chatId,
             part.html,
             { ...options, parse_mode: "HTML" },
             telegramSignal(signal),
           );
+          firstMessageId ??= message?.message_id;
           continue;
         } catch (err) {
           signal?.throwIfAborted();
@@ -263,8 +265,10 @@ export function createProductionApplication(
             throw err;
         }
       }
-      await bot.api.sendMessage(chatId, part.text, options, telegramSignal(signal));
+      const message = await bot.api.sendMessage(chatId, part.text, options, telegramSignal(signal));
+      firstMessageId ??= message?.message_id;
     }
+    return firstMessageId;
   }
 
   return createApplication({
@@ -358,21 +362,24 @@ export function createProductionApplication(
         sendChannelText: async (text, abortSignal, date) => {
           if (!runtimeConfig.tgDiaryChannelId) return;
           try {
+            let messageId: number | undefined;
             abortSignal?.throwIfAborted();
             if (telegramMessageParts(text, dependencies.formatForTelegramHtml(text)).length > 1) {
-              await bot.api.sendDocument(
+              const message = await bot.api.sendDocument(
                 runtimeConfig.tgDiaryChannelId,
                 new InputFile(Buffer.from(text, "utf-8"), date ? `${date}-diary.txt` : "diary.txt"),
                 { caption: date ? `${date} 猫娘日记` : "猫娘日记" },
                 telegramSignal(abortSignal),
               );
+              messageId = message?.message_id;
             } else {
-              await sendFormatted(runtimeConfig.tgDiaryChannelId, text, abortSignal);
+              messageId = await sendFormatted(runtimeConfig.tgDiaryChannelId, text, abortSignal);
             }
             dependencies.logInfo(
               { chatId: runtimeConfig.tgDiaryChannelId },
               "diary: channel text publish succeeded",
             );
+            return messageId;
           } catch (err) {
             dependencies.logError(
               { err, chatId: runtimeConfig.tgDiaryChannelId },
@@ -386,7 +393,7 @@ export function createProductionApplication(
           const options = caption ? { caption } : {};
           try {
             abortSignal?.throwIfAborted();
-            await bot.api.sendPhoto(
+            const message = await bot.api.sendPhoto(
               runtimeConfig.tgDiaryChannelId,
               photo,
               options,
@@ -396,6 +403,7 @@ export function createProductionApplication(
               { chatId: runtimeConfig.tgDiaryChannelId },
               "diary: channel photo publish succeeded",
             );
+            return message?.message_id;
           } catch (err) {
             dependencies.logError(
               { err, chatId: runtimeConfig.tgDiaryChannelId },
