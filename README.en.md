@@ -135,24 +135,24 @@ The unified database defaults to `data/nyarbot.sqlite`. Compose persists the who
 
 See [Commands & Interactions Docs](docs/commands-and-interactions.md).
 
-| Command                       | Description                                                            |
-| ----------------------------- | ---------------------------------------------------------------------- |
-| `/help`                       | Show help text                                                         |
-| `/love`                       | Trigger affection scoring + tsundere reply                             |
-| `/shock`                      | Zap the bot; supports intensity and extra text                         |
-| `/stroke`                     | Pet the bot; supports intensity and extra text                         |
-| `/roll [NdM]`                 | Roll dice; defaults to `1d20`, supports 1–20 dice and 2–99999 sides    |
-| `/nighty`                     | Schedule a morning greeting 8+ hours later                             |
-| `/status`                     | Show bot runtime status (admin only)                                   |
-| `/reset`                      | Clear conversation buffer and runtime summary (admin only)             |
-| `/diary`                      | Generate today's diary preview (admin only, DM only)                   |
-| `/wordcloud [date]`           | Generate a wordcloud preview for a specific date (admin only, DM only) |
-| `/diaryobs [date]`            | List structured diary observations (admin only, DM only)               |
-| `/diaryshow <id>`             | Show one diary observation (admin only, DM only)                       |
-| `/diaryedit <id> <json>`      | Patch a diary observation (admin only, DM only)                        |
-| `/diaryretract <id> [reason]` | Retract a diary observation (admin only, DM only)                      |
-| `/diaryregen [date]`          | Regenerate a preview without saving/publishing (admin only, DM only)   |
-| `/diaryretry [YYYY-MM-DD]`    | Retry and publish a missing diary, default yesterday (admin DM only)   |
+| Command                       | Description                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| `/help`                       | Show help text                                                                        |
+| `/love`                       | Trigger affection scoring + tsundere reply                                            |
+| `/shock`                      | Zap the bot; supports intensity and extra text                                        |
+| `/stroke`                     | Pet the bot; supports intensity and extra text                                        |
+| `/roll [NdM]`                 | Roll dice; defaults to `1d20`, supports 1–20 dice and 2–99999 sides                   |
+| `/nighty`                     | Schedule a morning greeting 8+ hours later                                            |
+| `/status`                     | Show bot runtime status (admin only)                                                  |
+| `/reset`                      | Clear buffer/summary; preserve user memories, rules, events and concepts (admin only) |
+| `/diary`                      | Generate today's diary preview (admin only, DM only)                                  |
+| `/wordcloud [date]`           | Generate a wordcloud preview for a specific date (admin only, DM only)                |
+| `/diaryobs [date]`            | List structured diary observations (admin only, DM only)                              |
+| `/diaryshow <id>`             | Show one diary observation (admin only, DM only)                                      |
+| `/diaryedit <id> <json>`      | Patch a diary observation (admin only, DM only)                                       |
+| `/diaryretract <id> [reason]` | Retract a diary observation (admin only, DM only)                                     |
+| `/diaryregen [date]`          | Regenerate a preview without saving/publishing (admin only, DM only)                  |
+| `/diaryretry [YYYY-MM-DD]`    | Retry and publish a missing diary, default yesterday (admin DM only)                  |
 
 | Scenario     | Trigger                                                            |
 | ------------ | ------------------------------------------------------------------ |
@@ -163,6 +163,16 @@ See [Commands & Interactions Docs](docs/commands-and-interactions.md).
 | Shared links | Send a link directly; content may be fetched on demand             |
 | Media        | Send images / stickers / media; content may be inspected on demand |
 | Diary note   | Prefer `writeDiary` observations; fall back to persisted events    |
+
+## Ongoing Events and Concepts
+
+SQLite v7 adds structured events and scoped concept definitions, separate from user memories, diary records, and approved behavior rules. Active events supply a short context directory; `searchEvents` and `searchConcepts` retrieve details on demand. `rememberKnowledge` and background compaction can propose evidence-backed updates. Silence does not end events, and ordinary story progress does not authorize permanent persona changes.
+
+The stores reuse the embedding service with isolated structured-knowledge indexes and keyword fallback; raw chats, diaries, and runtime summaries are not indexed. `/reset` preserves both stores but invalidates pending writes. Migration starts a new source boundary rather than reconstructing old storylines.
+
+Full proactive turns now load persisted context like passive turns, without treating old background as a new reply candidate. Compaction preserves unresolved items and definitions, and rechecks retirement evidence at commit time.
+
+Local regression tests have passed; real-model replay requires separate acceptance. Before upgrading, verify an encrypted backup and restore procedure: a v6 binary cannot open v7, so rollback requires stopping writes, preserving v7/WAL, and restoring a verified v6 backup, not just switching images. See the [design and operations guide (Chinese)](docs/event-concept-memory.zh-CN.md) and [course chapter (Chinese)](https://yinyanfr.github.io/nyarbot/event-concept-memory/).
 
 ## Configuration
 

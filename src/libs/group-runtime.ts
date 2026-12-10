@@ -1,4 +1,5 @@
 import config from "../configs/env.js";
+import { createHash } from "node:crypto";
 import { APICallError } from "ai";
 import {
   appendRuntimeEvent,
@@ -16,6 +17,7 @@ import {
 } from "../services/persistence.js";
 import { generateConversationCompaction } from "./ai.js";
 import { logger } from "./logger.js";
+import { knowledgeMaintenanceContext, knowledgeSnapshot } from "../services/knowledge.js";
 
 type Timer = ReturnType<typeof setTimeout>;
 const MESSAGE_CONTENT_SIGNATURE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -51,6 +53,8 @@ interface RuntimeLogger {
 }
 
 export interface GroupRuntimeDependencies {
+  knowledgeSnapshot: typeof knowledgeSnapshot;
+  activeEventDirectory: typeof knowledgeMaintenanceContext;
   config: RuntimeConfig;
   appendRuntimeEvent: typeof appendRuntimeEvent;
   appendRuntimeEventAndAdvance: typeof appendRuntimeEventAndAdvance;
@@ -68,6 +72,8 @@ export interface GroupRuntimeDependencies {
 }
 
 const productionDependencies: GroupRuntimeDependencies = {
+  knowledgeSnapshot,
+  activeEventDirectory: knowledgeMaintenanceContext,
   config,
   appendRuntimeEvent,
   appendRuntimeEventAndAdvance,
@@ -96,6 +102,8 @@ export interface GroupRuntimeState {
 }
 
 export interface IngestMessageInput {
+  sourceText?: string;
+  sourceEligible?: boolean;
   chatId: string;
   messageId?: number;
   updateId?: number;
@@ -175,7 +183,7 @@ function formatRuntimeEvent(event: RuntimeEventRecord): string {
   const reply = event.replyTo
     ? ` reply_to_uid=${event.replyTo.uid} reply_to_name=${JSON.stringify(event.replyTo.name)}${event.replyTo.messageId != null ? ` reply_to_message_id=${event.replyTo.messageId}` : ""} reply_to_text=${JSON.stringify(preview(event.replyTo.text ?? "", 80))}`
     : "";
-  return `[${date}] ${event.kind}${ignored} ${label}(${event.uid})${reply}: ${preview(event.text)}${urls}${media}`;
+  return `[${date}] ${event.kind}${ignored}${event.eventId ? ` event_id=${event.eventId}` : ""} ${label}(${event.uid})${reply}: ${preview(event.text)}${urls}${media}${event.sourceEligible && event.sourceText ? ` direct_source=${JSON.stringify(preview(event.sourceText, 500))}` : ""}`;
 }
 
 function formatTurnRecord(turn: RuntimeTurnRecord): string {
@@ -227,6 +235,7 @@ class SingleGroupRuntime {
   private readonly shutdown = new AbortController();
   private runningTurn: Promise<void> | undefined;
   private compacting = false;
+  private compactRetryAt = 0;
   private activityRevision = 0;
   private activeIngestions = 0;
   private initialized = false;
@@ -293,6 +302,16 @@ class SingleGroupRuntime {
         this.dependencies.config.runtimeRetainRecentEvents,
       newestFirst: true,
     });
+    this.dependencies.logger.info(
+      {
+        summaryCursorTs: runtime.summaryCursorTs,
+        summaryChars: runtime.summary.length,
+        summaryHash: createHash("sha256").update(runtime.summary).digest("hex"),
+        eventIds: recentEvents.flatMap((event) => (event.eventId ? [event.eventId] : [])),
+        eventCount: recentEvents.length,
+      },
+      "runtime context assembled",
+    );
     return {
       summary: runtime.summary,
       summaryCursorTs: runtime.summaryCursorTs,
@@ -410,6 +429,8 @@ class SingleGroupRuntime {
       stats.cooldownUntilMs <= now;
 
     const event: RuntimeEventRecord = {
+      ...(input.sourceText !== undefined ? { sourceText: input.sourceText } : {}),
+      ...(input.sourceEligible !== undefined ? { sourceEligible: input.sourceEligible } : {}),
       chatId: input.chatId,
       ...(input.messageId != null ? { messageId: input.messageId } : {}),
       ...(input.updateId != null ? { updateId: input.updateId } : {}),
@@ -464,6 +485,8 @@ class SingleGroupRuntime {
           uid: "bot",
           name: this.dependencies.config.botUsername,
           text: message,
+          sourceText: message,
+          sourceEligible: true,
           mediaRefs: [],
           urls: [],
           ts: now,
@@ -494,7 +517,10 @@ class SingleGroupRuntime {
       return;
     }
     await this.maybeCompact().catch((err: unknown) => {
-      this.dependencies.logger.warn({ err }, "runtime compaction trigger failed");
+      this.dependencies.logger.warn(
+        { errorType: err instanceof Error ? err.name : "unknown" },
+        "runtime compaction trigger failed",
+      );
     });
   }
 
@@ -600,10 +626,16 @@ class SingleGroupRuntime {
   }
 
   async maybeCompact(): Promise<void> {
-    if (this.compacting || this.shutdown.signal.aborted) return;
+    if (
+      this.compacting ||
+      this.shutdown.signal.aborted ||
+      this.dependencies.now() < this.compactRetryAt
+    )
+      return;
     this.compacting = true;
     try {
       const runtime = await this.dependencies.loadRuntimeGroupState();
+      const knowledgeState = this.dependencies.knowledgeSnapshot();
       const recentEvents = await this.dependencies.loadRecentRuntimeEvents({
         afterTs: runtime.summaryCursorTs,
         limit:
@@ -648,11 +680,14 @@ class SingleGroupRuntime {
         result = await this.dependencies.generateConversationCompaction({
           previousSummary: runtime.summary,
           eventText,
+          sourceEvents: eventsToCompact,
           turnText,
+          knowledgeContext: this.dependencies.activeEventDirectory(eventText),
           abortSignal: this.shutdown.signal,
         });
       } catch (err) {
         if (this.shutdown.signal.aborted) return;
+        this.compactRetryAt = this.dependencies.now() + 30_000;
         this.dependencies.logger.warn(
           {
             oldCursorTs: runtime.summaryCursorTs,
@@ -665,11 +700,9 @@ class SingleGroupRuntime {
               ? {
                   statusCode: err.statusCode,
                   url: err.url,
-                  responseBody: err.responseBody,
-                  requestBodyValues: err.requestBodyValues,
                 }
               : {}),
-            err,
+            errorType: err instanceof Error ? err.name : "unknown",
           },
           "runtime compaction failed",
         );
@@ -691,6 +724,14 @@ class SingleGroupRuntime {
           summary: result.summary,
           summaryCursorTs: newCursorTs,
           lastCompactedAt: completedAt,
+        },
+        {
+          drafts: result.knowledge ?? [],
+          ...(result.retired?.length ? { retired: result.retired } : {}),
+          scope: {
+            ...knowledgeState,
+            sourceIds: eventsToCompact.flatMap((event) => (event.eventId ? [event.eventId] : [])),
+          },
         },
       );
       if (!committed) return;

@@ -6,6 +6,7 @@ import { setupHandlers } from "./handlers/index.js";
 import config from "./configs/env.js";
 import { closeDatabase, initDatabase } from "./services/database.js";
 import { startMemoryEmbeddingIndex } from "./services/memory-embeddings.js";
+import { indexKnowledgeBatch } from "./services/knowledge-index.js";
 import { startProactiveChecker, stopProactiveChecker, touchBotActivity } from "./libs/proactive.js";
 import type { ProactiveCallbacks } from "./libs/proactive.js";
 import { logger, initAdminNotify } from "./libs/logger.js";
@@ -286,7 +287,11 @@ export function createProductionApplication(
       dependencies.initAdminNotify(bot);
       databaseBackup = dependencies.createDatabaseBackup(database, bot);
       databaseBackup.start();
-      memoryEmbeddingIndex = startMemoryEmbeddingIndex(database, runtimeConfig);
+      memoryEmbeddingIndex = startMemoryEmbeddingIndex(
+        database,
+        runtimeConfig,
+        indexKnowledgeBatch,
+      );
     },
     startBackgroundServices() {
       const proactiveCallbacks: ProactiveCallbacks = {

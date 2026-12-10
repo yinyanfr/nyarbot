@@ -65,6 +65,39 @@ test("database creates, reopens, and enforces the current schema", async () => {
   }
 });
 
+test("v6 upgrades to v7 without clearing existing runtime state or backfilling knowledge", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "nyarbot-v7-migration-"));
+  const databasePath = path.join(directory, "migration.sqlite");
+  const databaseModule = await import("./database.js");
+  try {
+    const db = databaseModule.initDatabase(databasePath);
+    db.prepare(
+      "INSERT INTO runtime_group VALUES ('group', 'old school story', 123, 1, 100, 100, ?)",
+    ).run(JSON.stringify({ summary: "old school story", summaryCursorTs: 123 }));
+    db.exec(
+      "DROP TABLE knowledge_embeddings; DROP TABLE knowledge_revisions; DROP TABLE knowledge_records; DROP TABLE knowledge_state",
+    );
+    db.pragma("user_version = 6");
+    db.prepare("UPDATE schema_metadata SET value='6' WHERE key='schema_version'").run();
+    databaseModule.closeDatabase();
+    const reopened = databaseModule.initDatabase(databasePath);
+    assert.equal(reopened.pragma("user_version", { simple: true }), 7);
+    assert.equal(
+      reopened.prepare("SELECT summary FROM runtime_group").pluck().get(),
+      "old school story",
+    );
+    assert.equal(reopened.prepare("SELECT count(*) FROM knowledge_records").pluck().get(), 0);
+    assert.ok(
+      (reopened.prepare("SELECT source_floor_ts FROM knowledge_state").pluck().get() as number) > 0,
+    );
+    assert.equal(reopened.pragma("integrity_check", { simple: true }), "ok");
+    assert.deepEqual(reopened.pragma("foreign_key_check"), []);
+  } finally {
+    databaseModule.closeDatabase();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("database adopts legacy metadata and rejects newer schemas", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "nyarbot-schema-test-"));
   const legacyPath = path.join(directory, "legacy.sqlite");

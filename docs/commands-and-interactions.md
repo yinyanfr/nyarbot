@@ -2,24 +2,24 @@
 
 ## Slash Commands
 
-| Command                       | Who        | Description                                                            |
-| ----------------------------- | ---------- | ---------------------------------------------------------------------- |
-| `/help`                       | Anyone     | Show help text                                                         |
-| `/love`                       | Anyone     | Get affection scoring breakdown + tsundere response                    |
-| `/shock`                      | Anyone     | Zap the bot and trigger a shocked / frazzled reaction                  |
-| `/stroke`                     | Anyone     | Pet the bot; normal intensity is affectionate, excess may draw protest |
-| `/roll [NdM]`                 | Anyone     | Roll dice immediately, then queue a short AI reaction                  |
-| `/nighty`                     | Anyone     | Say goodnight; bot sends a morning greeting 8+ hours later             |
-| `/status`                     | Admin only | Show uptime, buffer size, memory user count                            |
-| `/reset`                      | Admin only | Clear the conversation buffer and runtime summary                      |
-| `/diary`                      | Admin only | Generate today's diary preview (private chat only)                     |
-| `/wordcloud [date]`           | Admin only | Generate a wordcloud preview for a specific date (private chat only)   |
-| `/diaryobs [date]`            | Admin only | List structured diary observations (private chat only)                 |
-| `/diaryshow <id>`             | Admin only | Show one structured diary observation (private chat only)              |
-| `/diaryedit <id> <json>`      | Admin only | Patch an observation with JSON (private chat only)                     |
-| `/diaryretract <id> [reason]` | Admin only | Retract an observation (private chat only)                             |
-| `/diaryregen [date]`          | Admin only | Regenerate a preview without saving or publishing (private chat)       |
-| `/diaryretry [YYYY-MM-DD]`    | Admin only | Generate or resume diary publication (private chat)                    |
+| Command                       | Who        | Description                                                              |
+| ----------------------------- | ---------- | ------------------------------------------------------------------------ |
+| `/help`                       | Anyone     | Show help text                                                           |
+| `/love`                       | Anyone     | Get affection scoring breakdown + tsundere response                      |
+| `/shock`                      | Anyone     | Zap the bot and trigger a shocked / frazzled reaction                    |
+| `/stroke`                     | Anyone     | Pet the bot; normal intensity is affectionate, excess may draw protest   |
+| `/roll [NdM]`                 | Anyone     | Roll dice immediately, then queue a short AI reaction                    |
+| `/nighty`                     | Anyone     | Say goodnight; bot sends a morning greeting 8+ hours later               |
+| `/status`                     | Admin only | Show uptime, buffer size, memory user count                              |
+| `/reset`                      | Admin only | Clear buffer/summary; preserve user memories, rules, events and concepts |
+| `/diary`                      | Admin only | Generate today's diary preview (private chat only)                       |
+| `/wordcloud [date]`           | Admin only | Generate a wordcloud preview for a specific date (private chat only)     |
+| `/diaryobs [date]`            | Admin only | List structured diary observations (private chat only)                   |
+| `/diaryshow <id>`             | Admin only | Show one structured diary observation (private chat only)                |
+| `/diaryedit <id> <json>`      | Admin only | Patch an observation with JSON (private chat only)                       |
+| `/diaryretract <id> [reason]` | Admin only | Retract an observation (private chat only)                               |
+| `/diaryregen [date]`          | Admin only | Regenerate a preview without saving or publishing (private chat)         |
+| `/diaryretry [YYYY-MM-DD]`    | Admin only | Generate or resume diary publication (private chat)                      |
 
 `/diaryretry` defaults to yesterday and accepts only yesterday or earlier. It reuses an existing diary and resumes incomplete channel, GitHub, or group notification steps.
 

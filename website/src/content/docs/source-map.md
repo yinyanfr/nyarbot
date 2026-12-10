@@ -11,6 +11,12 @@ description: 按目录找到真实源码，在不接入生产服务的情况下�
 
 ## 先找到负责的目录
 
+### 持续事件专题的版本说明
+
+[持续事件与概念](../event-concept-memory/)对应包含 SQLite v7 的 [main 版本](https://github.com/yinyanfr/nyarbot/tree/main)。不能用上面的 `2433dea` 或 `9e0dfae` 快照运行该章新增测试；请在独立练习副本中使用 `git switch main`、`git pull --ff-only`，再安装和编译。main 是可变链接，运行时用 `git rev-parse HEAD` 记录实际提交，不将它视为固定快照。
+
+入口为 `src/libs/knowledge.ts`、`src/services/knowledge.ts`、`src/services/knowledge-index.ts`；测试见 `src/services/knowledge.test.ts`、`src/libs/ai.test.ts` 和 `src/libs/group-runtime.test.ts`。专题包含本地编译与筛选测试命令，使用隔离数据库和替代模型，不等于真实模型或生产验收。
+
 `src/` 放 TypeScript 源码；`dist/` 是编译后交给 Node.js 运行的 JavaScript；`*.test.ts` 是测试。`website/` 是这门课程本身。要读一条消息，优先找 handler 的入口；遇到「模型没发言」，用函数名 `generateAiTurn` 和 `sendAiMessages` 分别追踪生成与投递。
 
 | 目录                                                                                                              | 找什么                                     | 读完去哪里                                            |

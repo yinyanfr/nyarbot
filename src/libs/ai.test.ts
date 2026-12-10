@@ -57,6 +57,16 @@ function scripted(
     dependencies: {
       models,
       buildBotRulesContext: () => "",
+      knowledge: {
+        activeEventDirectory: () => "",
+        exactConcepts: () => [],
+        knowledgeSnapshot: () => ({ generation: 0, sourceFloorTs: 0 }),
+        knowledgeWriteScope: () => ({ generation: 0, sourceFloorTs: 0, sourceIds: [] }),
+        searchKnowledge: async () => [],
+        rememberKnowledge: () => {
+          throw new Error("unexpected knowledge write");
+        },
+      },
       recallUserMemories: async () => [],
       generateText: (async (call: GenerateCall) => {
         calls.push(call);
@@ -112,6 +122,242 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 }
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
+
+test("shared event directory and exact concepts are untrusted context; lookup precedes the answer", async () => {
+  const fake = scripted([
+    async (call) => {
+      const prompt = JSON.stringify(call.messages);
+      assert.match(prompt, /shared_knowledge_untrusted/);
+      assert.match(prompt, /school-event/);
+      assert.match(prompt, /午自助/);
+      const prepare = call.prepareStep as (params: { stepNumber: number }) => Promise<unknown>;
+      assert.deepEqual(await prepare({ stepNumber: 0 }), {
+        toolChoice: { type: "tool", toolName: "searchEvents" },
+      });
+      await runTool(call, "send_message", { text: "不查就瞎说" });
+      const found = await runTool(call, "searchEvents", { id: "school-event", activeOnly: false });
+      assert.match(JSON.stringify(found), /主体是bot/);
+      await runTool(call, "searchConcepts", { query: "午自助", activeOnly: false });
+      assert.match(JSON.stringify(await runTool(call, "searchEvents", { query: "更多" })), /预算/);
+      return result("", ["searchEvents", "searchConcepts"]);
+    },
+  ]);
+  fake.dependencies.knowledge!.activeEventDirectory = () => "school-event v1 主体=bot 猫体验高中";
+  fake.dependencies.knowledge!.exactConcepts = () => [
+    { title: "午自助", scope: "本群", summary: "午间作业" },
+  ];
+  fake.dependencies.knowledge!.searchKnowledge = async () => [{ summary: "主体是bot，不是大姐姐" }];
+  const reply = await turn(fake.dependencies, { userMessage: "你忘啦，午自助写完了吗" });
+  assert.equal(reply.action, "dismiss");
+});
+
+test("knowledge writes require current authenticated source, are bounded, and are disabled on retries", async () => {
+  let writes = 0;
+  const answers: unknown[] = [];
+  const draft = {
+    kind: "concept",
+    id: null,
+    version: null,
+    title: "午自助",
+    scope: "本群",
+    summary: "中午作业",
+    aliases: [],
+    keywords: [],
+    confidence: "fact",
+    status: "active",
+    evidence: [{ eventId: "source", quote: "中午作业" }],
+  };
+  const fake = scripted(
+    Array.from({ length: 4 }, () => async (call: GenerateCall) => {
+      for (let i = 0; i < 3; i++)
+        answers.push(await runTool(call, "rememberKnowledge", { record: draft }));
+      return result();
+    }),
+  );
+  fake.dependencies.knowledge!.knowledgeWriteScope = () => ({
+    generation: 0,
+    sourceFloorTs: 0,
+    sourceIds: ["source"],
+  });
+  fake.dependencies.knowledge!.rememberKnowledge = () => {
+    writes++;
+    return { id: "new", version: 1 } as never;
+  };
+  await turn(fake.dependencies);
+  await turn(fake.dependencies, { knowledgeSource: { messageId: 1, uid: "1" } });
+  await turn(fake.dependencies, { knowledgeSource: { messageId: 1, uid: "1" }, isRetryTurn: true });
+  await turn(fake.dependencies, {
+    knowledgeSource: { messageId: 1, uid: "1" },
+    allowPersistentTools: false,
+  });
+  assert.equal(writes, 2);
+  assert.match(JSON.stringify(answers), /预算/);
+});
+
+test("reset during generation invalidates its result", async () => {
+  let generation = 0;
+  const fake = scripted([
+    async (call) => {
+      await runTool(call, "send_message", { text: "旧回合" });
+      generation++;
+      return result("", ["send_message"]);
+    },
+  ]);
+  fake.dependencies.knowledge!.knowledgeSnapshot = () => ({ generation, sourceFloorTs: 0 });
+  await assert.rejects(turn(fake.dependencies), /reset during generation/);
+});
+
+test("compaction retries truncation and refuses ungrounded deletion of unresolved facts and definitions", async () => {
+  const output = {
+    topics: [],
+    people: [],
+    botExperiences: ["bot 在上学"],
+    unresolved: ["bot 作业未完成"],
+    concepts: ["午自助是午间作业"],
+    knowledge: [],
+  };
+  const fake = scripted([
+    () => ({ ...result(), finishReason: "length", output }),
+    () => ({ ...result(), output }),
+    ...Array.from({ length: 4 }, () => () => ({ ...result(), output })),
+  ]);
+  const previousSummary = "## 未解决/待跟进\n- bot 作业未完成\n\n## 相关概念\n- 午自助是午间作业";
+  const compacted = await generateConversationCompaction({
+    previousSummary,
+    eventText: "新话题",
+    turnText: "",
+    dependencies: fake.dependencies,
+  });
+  assert.match(compacted.summary, /bot 作业未完成/);
+  assert.match(compacted.summary, /午自助是午间作业/);
+  assert.equal(fake.calls.length, 2);
+  let summary = compacted.summary;
+  for (let i = 0; i < 4; i++) {
+    const next = await generateConversationCompaction({
+      previousSummary: summary,
+      eventText: "穿插无关的新话题",
+      turnText: "",
+      dependencies: fake.dependencies,
+    });
+    summary = next.summary;
+    assert.match(summary, /bot 在上学/);
+    assert.match(summary, /午自助是午间作业/);
+    assert.match(summary, /bot 作业未完成/);
+  }
+  const omitted = scripted([() => ({ ...result(), output: { ...output, concepts: [] } })]);
+  const preserved = await generateConversationCompaction({
+    previousSummary,
+    eventText: "",
+    turnText: "",
+    dependencies: omitted.dependencies,
+  });
+  assert.match(preserved.summary, /午自助是午间作业/);
+});
+
+test("legacy protected sections survive new item/count limits and oversized summaries without retry loops", async () => {
+  const unresolved = Array.from({ length: 9 }, (_, i) => `事项${i}：${"待跟进".repeat(250)}`);
+  const concepts = Array.from({ length: 7 }, (_, i) => `概念${i}：${"定义".repeat(110)}`);
+  const previousSummary = `## 未解决/待跟进\n${unresolved.map((item) => `- ${item}`).join("\n")}\n\n## 相关概念\n${concepts.map((item) => `- ${item}`).join("\n")}`;
+  const output = {
+    topics: ["新话题"],
+    people: [],
+    botExperiences: [],
+    unresolved: ["新增事项"],
+    concepts: ["新增定义"],
+    knowledge: [],
+  };
+  const fake = scripted(Array.from({ length: 2 }, () => () => ({ ...result(), output })));
+  let summary = previousSummary;
+  for (let i = 0; i < 2; i++) {
+    summary = (
+      await generateConversationCompaction({
+        previousSummary: summary,
+        eventText: "无关新话题",
+        turnText: "",
+        dependencies: fake.dependencies,
+      })
+    ).summary;
+    for (const item of [...unresolved, ...concepts]) assert.ok(summary.includes(`- ${item}`));
+    assert.doesNotMatch(summary, /新增事项|新增定义|新话题/);
+  }
+  assert.equal(fake.calls.length, 2);
+});
+
+test("compaction cannot retire protected items using negated completion evidence", async () => {
+  for (const text of ["猫的高中体验不会结束", "猫的高中体验不结束", "猫的高中体验没有取消"]) {
+    const output = {
+      topics: [],
+      people: [],
+      botExperiences: [],
+      unresolved: [],
+      concepts: [],
+      knowledge: [],
+      retired: [{ item: "猫的高中体验仍在进行", eventId: "source", quote: text }],
+    };
+    const fake = scripted(Array.from({ length: 2 }, () => () => ({ ...result(), output })));
+    await assert.rejects(
+      generateConversationCompaction({
+        previousSummary: "## 未解决/待跟进\n- 猫的高中体验仍在进行",
+        eventText: "",
+        turnText: "",
+        dependencies: fake.dependencies,
+        sourceEvents: [
+          {
+            eventId: "source",
+            chatId: "-1",
+            uid: "1",
+            name: "群友",
+            kind: "user_message",
+            text,
+            sourceText: text,
+            sourceEligible: true,
+            ts: 1,
+            mediaRefs: [],
+            urls: [],
+          },
+        ],
+      }),
+      /protected item/,
+    );
+  }
+});
+
+test("compaction can retire a protected item only with a direct user's explicit correction", async () => {
+  const item = `作业未完成：${"旧版保留的详细背景".repeat(32)}`;
+  const output = {
+    topics: [],
+    people: [],
+    botExperiences: [],
+    unresolved: [],
+    concepts: [],
+    knowledge: [],
+    retired: [{ item, eventId: "source", quote: "作业完成了" }],
+  };
+  const fake = scripted([() => ({ ...result(), output })]);
+  const response = await generateConversationCompaction({
+    previousSummary: `## 未解决/待跟进\n- ${item}`,
+    eventText: "",
+    turnText: "",
+    dependencies: fake.dependencies,
+    sourceEvents: [
+      {
+        eventId: "source",
+        chatId: "-1",
+        uid: "1",
+        name: "群友",
+        kind: "user_message",
+        text: "作业完成了",
+        sourceText: "作业完成了",
+        sourceEligible: true,
+        ts: 1,
+        mediaRefs: [],
+        urls: [],
+      },
+    ],
+  });
+  assert.doesNotMatch(response.summary, /作业未完成/);
+  assert.deepEqual(response.retired, output.retired);
+});
 
 test("approved bot rules are loaded fresh as trusted context without changing static prefix", async () => {
   const fake = scripted([() => result(), () => result()]);
@@ -254,7 +500,18 @@ describe("classification and lightweight generators", () => {
         assert.match(String(call.prompt), /快把毛撸秃了/);
         return result("呼噜");
       },
-      () => ({ ...result("摘要"), usage: { promptTokens: 5, completionTokens: 2 } }),
+      () => ({
+        ...result(),
+        output: {
+          topics: ["摘要"],
+          people: [],
+          botExperiences: [],
+          unresolved: [],
+          concepts: [],
+          knowledge: [],
+        },
+        usage: { promptTokens: 5, completionTokens: 2 },
+      }),
       (call) => {
         assert.equal(call.model, models.deepseekFlash);
         return result("图像描述");
@@ -271,7 +528,13 @@ describe("classification and lightweight generators", () => {
         turnText: "t",
         dependencies: fake.dependencies,
       }),
-      { summary: "摘要", inputTokens: 5, outputTokens: 2 },
+      {
+        summary:
+          "# 群聊长期摘要\n\n## 当前活跃话题\n- 摘要\n\n## 群友相关事实\n\n## 机器人自身经历\n\n## 未解决/待跟进\n\n## 相关概念",
+        knowledge: [],
+        inputTokens: 5,
+        outputTokens: 2,
+      },
     );
     assert.equal(
       await describeImage("data:image/png;base64,eA==", undefined, "image", fake.dependencies),
@@ -414,6 +677,8 @@ describe("main turn architecture", () => {
     });
     const reply = await turn(
       {
+        knowledge: scripted([]).dependencies.knowledge!,
+        buildBotRulesContext: () => "",
         generateText,
         models: { replyDeepseekFlash: model },
         recallUserMemories: async (uid) => {
@@ -616,6 +881,9 @@ describe("main turn architecture", () => {
         "dismiss",
         "saveMemory",
         "recallMemory",
+        "searchEvents",
+        "searchConcepts",
+        "rememberKnowledge",
         "setNickname",
         "setTimezone",
         "deleteMemory",

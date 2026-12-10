@@ -47,6 +47,12 @@ function fixture(options: {
   const pushed: string[] = [];
   const delays: number[] = [];
   const runtime = {
+    loadContext: async () => ({
+      summary: "persistent summary",
+      summaryCursorTs: 0,
+      recentEvents: [],
+      recentEventsText: "",
+    }),
     canRunProactive: () => options.canRun ?? true,
     getActivityRevision: () => revision,
     runProactiveTurn: async (task: (signal: AbortSignal) => Promise<void>) => {
@@ -155,6 +161,23 @@ test("filters stale, consumed, status-url, bot, and system messages from candida
     (f.probes[0] as { candidateConversation: string }).candidateConversation,
     /stale|x\.com/,
   );
+  f.checker.stopProactiveChecker();
+});
+
+test("formal proactive turns receive persistent summary while only current candidates trigger speech", async () => {
+  let request: Record<string, unknown> | undefined;
+  const f = fixture({
+    history: [entry({ text: "当前的新问题" })],
+    turn: async (input) => {
+      request = input as Record<string, unknown>;
+      return { action: "dismiss" };
+    },
+  });
+  f.checker.startProactiveChecker(callbacks());
+  await f.checker.checkNow(callbacks());
+  assert.equal(request?.conversationSummary, "persistent summary");
+  assert.match(String(request?.userMessage), /当前的新问题/);
+  assert.doesNotMatch(String(request?.userMessage), /persistent summary/);
   f.checker.stopProactiveChecker();
 });
 

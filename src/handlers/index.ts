@@ -870,6 +870,14 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             }
           : undefined;
       let result = await dependencies.generateAiTurn({
+        ...(ruleMessage?.from && !ruleMessage.sender_chat && !isForwardedMessage(ruleMessage)
+          ? {
+              knowledgeSource: {
+                messageId: ruleMessage.message_id,
+                uid: String(ruleMessage.from.id),
+              },
+            }
+          : {}),
         ...(ruleActions ? { ruleActions } : {}),
         userContext: user,
         userMessage,
@@ -1765,6 +1773,13 @@ export function setupHandlers(
       messageId: msg.message_id,
       updateId: ctx.update.update_id,
       kind: isCommandMessage ? "command" : "user_message",
+      sourceText: rawText,
+      sourceEligible:
+        !isCommandMessage &&
+        !!msg.from &&
+        !msg.from.is_bot &&
+        !msg.sender_chat &&
+        !isForwardedMessage(msg),
       uid: sender.uid,
       name: displayName,
       ...(sender.username ? { username: sender.username } : {}),
@@ -2065,6 +2080,9 @@ export function setupHandlers(
       updateId: ctx.update.update_id,
       ...(msg.edit_date != null ? { editDate: msg.edit_date } : {}),
       kind: "edited_message",
+      sourceText: rawText,
+      sourceEligible:
+        !!msg.from && !msg.from.is_bot && !msg.sender_chat && !isForwardedMessage(msg),
       uid: sender.uid,
       name: displayName,
       ...(sender.username ? { username: sender.username } : {}),
