@@ -119,7 +119,7 @@ gVisor 在应用与宿主内核之间提供额外隔离层，**不是绝对不�
 
 1.1.0 的附件镜像在发布前实际扫出 3 个 Critical，因此部署被暂停。后续 1.1.1 候选不屏蔽告警，而是从上游签名已验证、SHA-256 固定的 FFmpeg 7.1.6 源码构建，仅处理本地文件，关闭联网、设备与外部库自动发现，只显式启用 libx264／libopus／zlib。这样不再安装引入告警的系统 libxml2、libmbedcrypto16 和 librist4；不承诺 Debian 完整 FFmpeg 的全部外部编码器、设备或 XML 播放列表能力。EPUB／Office 所用的 Python lxml 仍保留，不要把依赖精简理解为放弃文件解析。
 
-候选镜像 `sha256:be3cb7f958eaff467b8c37998e7565319bd5746434b91fe9e6dea9f7866e6840` 的扫描为 **0 Critical、78 High（24 个不同 CVE）**，High 未列出修复版本。真实 gVisor 已验证附件导入、EPUB、H.264／Opus 转码和隔离；部署仍暂停，等待接受剩余风险。扫描没有独立识别源码构建的 FFmpeg 和复制的 Node 二进制，不能用较少的扫描数字代替版本维护，也不能宣称零漏洞。
+候选镜像 `sha256:be3cb7f958eaff467b8c37998e7565319bd5746434b91fe9e6dea9f7866e6840` 的扫描为 **0 Critical、78 High（24 个不同 CVE）**，High 未列出修复版本。真实 gVisor 已验证附件导入、EPUB、H.264／Opus 转码和隔离。管理员已接受记录在案的剩余风险，授权 CI 通过后恢复 1.1.1 部署，最终结果见 [Release](https://github.com/yinyanfr/nyarbot/releases) 与 [PR #23](https://github.com/yinyanfr/nyarbot/pull/23)。扫描没有独立识别源码构建的 FFmpeg 和复制的 Node 二进制，不能用较少的扫描数字代替版本维护，也不能宣称零漏洞。
 
 worker 使用固定摘要的 Debian trixie，多阶段构建只复制 Node 二进制和 Python 科学计算环境；最终镜像移除了 npm、npx、Corepack、Yarn 和 pip。没有安装器能减少不必要组件，但不代表没有漏洞。
 

@@ -259,7 +259,7 @@ English docs:
 
 ## Release Notes
 
-- 本轮目标版本：[`1.1.1`](CHANGELOG.md)；1.1.0 部署因镜像告警暂停，1.1.1 候选已移除三个 Critical 对应的系统依赖，剩余风险仍需确认。
+- 本轮发布版本：[`1.1.1`](CHANGELOG.md)；1.1.0 部署曾因镜像告警暂停，1.1.1 已移除三个 Critical 对应的系统依赖。管理员已接受记录在案的剩余风险并授权 CI 通过后部署，最终结果见 Release 与 PR #23。
 - 最近更新重点：SQLite v7 事件／概念与长期规则记忆；CodeAct 按需读取 Telegram 附件，单文件最多 20 MiB、每轮最多 3 个且合计 40 MiB；预装 PDF／Office／EPUB、压缩包和 FFmpeg 工具，沙盒仍禁网，不自动读取全部附件，不提供 OCR 或语音转写。
 - 升级须同时更新机器人、宿主 broker 和 worker 镜像；无需重启共享 Telegram Bot API 或 Ollama。[部署与安全边界](docs/long-memory-codeact.zh-CN.md) · [教学：CodeAct 与附件读取](https://yinyanfr.github.io/nyarbot/codeact/)
 

@@ -245,7 +245,7 @@ Husky + lint-staged automatically run Prettier and ESLint on staged `.ts` files.
 
 ## Release Notes
 
-- Target release: [`1.1.1`](CHANGELOG.md). Deployment of 1.1.0 was held after its image scan; the 1.1.1 candidate removes the system dependencies behind three Critical findings, with residual risk still awaiting acceptance.
+- Release version: [`1.1.1`](CHANGELOG.md). Deployment of 1.1.0 was held after its image scan; 1.1.1 removes the system dependencies behind three Critical findings. The operator accepted the documented residual risk and authorized deployment after CI; see the Release and PR #23 for the final outcome.
 - Highlights: SQLite v7 events/concepts and approved long-term rules; on-demand Telegram attachments in offline CodeAct, limited to 20 MiB per file, three files and 40 MiB per turn. PDF/Office/EPUB libraries, archive tools and FFmpeg are preinstalled; no eager attachment parsing, OCR or speech transcription.
 - Upgrade the bot, host broker and worker image together. Shared Telegram Bot API and Ollama services need no restart. [Deployment and security boundaries (Chinese)](docs/long-memory-codeact.zh-CN.md) · [CodeAct course (Chinese)](https://yinyanfr.github.io/nyarbot/codeact/)
 
