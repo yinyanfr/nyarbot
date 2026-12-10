@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1] — 2026-12-11
+
+### Security
+
+- Replace the bot's Debian 12 Node runtime image with a pinned Debian 13 runtime, apply available distribution updates and copy only the Node binary. Build native addons and the voice encoder on Debian 13 as well. Keep Node 24.19.0, non-root UID/GID 1000, application dependencies and offline CodeAct isolation unchanged.
+- Do not ship the build-time npm/npx/Yarn toolchain in the runtime. The held 1.2.0 bot image reported 5 Critical / 65 High: three Critical in old `perl-base`, one source-package MiniZip finding against `zlib1g`, and one Critical plus 31 High in bundled npm dependencies. Do not suppress findings or remove required application packages to hide them.
+- 1.2.0 was merged but its Release and production switch were held. New candidate scans, CI and deployment evidence will be recorded in the follow-up PR/Release; copied Node and source-built FFmpeg still have scanner coverage limitations. No zero-vulnerability claim is implied.
+
 ## [1.2.0] — 2026-12-10
 
 ### Added
