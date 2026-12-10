@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.2] — 2026-12-11
+
+### Security
+
+- Replace the held upstream AivisSpeech CPU 1.2.0 image with a locally built derivative of digest-pinned CPU 1.3.1. Apply available Ubuntu updates, remove compiler/development headers and build caches, and uninstall the global build-only pip/uv toolchain.
+- Explicitly override upstream Style-Bert-VITS2's `nltk<=3.8.1` constraint with SHA-256-verified NLTK 3.10.4 and its defusedxml dependency. This derivative is supported only for this bot's Japanese synthesis path, not general English frontend compatibility; upstream dependency metadata is not rewritten and `uv sync` must not run at startup.
+- Upstream 1.3.1 alone still reports 50 Critical / 785 High, including kernel-source findings associated with development headers and old NLTK. Final derivative scan and four-style synthesis acceptance belong in the release PR; do not assume a smaller scan establishes zero risk.
+
 ## [1.2.1] — 2026-12-11
 
 ### Security

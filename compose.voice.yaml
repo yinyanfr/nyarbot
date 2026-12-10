@@ -9,7 +9,9 @@ services:
       - voice
 
   aivisspeech:
-    image: ghcr.io/aivis-project/aivisspeech-engine:cpu-1.2.0@sha256:5799c94c3594501be80eeda62106f15439a858c1630d25d1385576581433b192
+    image: nyarbot-aivisspeech:1.3.1-hardened
+    build:
+      context: docker/voice
     user: "1000:1000"
     command:
       - .venv/bin/python

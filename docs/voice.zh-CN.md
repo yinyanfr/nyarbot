@@ -19,7 +19,9 @@ VOICE_FFMPEG_PATH=/opt/homebrew/bin/ffmpeg
 
 ## 服务器 Docker（部署前准备，非自动发布）
 
-固定 Engine CPU 1.2.0 多架构镜像摘要。机器人自身包含固定源码 SHA-256 的 FFmpeg 9.1，仅启用 PCM WAV → Ogg/Opus 所需组件，不安装 Debian 全量 FFmpeg 依赖链。它与 CodeAct 相互独立，不调用沙盒、不开放沙盒网络或文件导出能力。
+Engine 使用 `docker/voice/Dockerfile` 从固定 CPU 1.3.1 多架构摘要构建 `nyarbot-aivisspeech:1.3.1-hardened`：安装系统安全更新，移除编译器／开发头文件、构建缓存及全局 pip／uv。机器人自身包含固定源码 SHA-256 的 FFmpeg 9.1，仅启用 PCM WAV → Ogg/Opus 所需组件，不安装 Debian 全量 FFmpeg 依赖链。它与 CodeAct 相互独立，不调用沙盒、不开放沙盒网络或文件导出能力。
+
+**兼容性边界**：上游 Style-Bert-VITS2 为英文前端固定 `nltk<=3.8.1`，其中有已知漏洞。本派生镜像显式覆盖为校验过的 NLTK 3.10.4／defusedxml 0.7.1，只支持本机器人的日语路径；不更改上游依赖元数据，不宣称完整英文前端兼容，也不在启动时运行 `uv sync`。每次更新须重新扫描并真实合成四种风格，不能直接沿用上游镜像或旧版验收。
 
 先安装固定模型（255.33 MB），再启动服务：
 
@@ -36,7 +38,9 @@ sudo chown -R 1000:1000 data/aivisspeech
 
 ```bash
 docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml -f compose.voice.yaml config --quiet
-docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml -f compose.voice.yaml up -d --no-deps aivisspeech
+docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml -f compose.voice.yaml build aivisspeech
+# 完成派生 Engine 镜像扫描后才启动：
+docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml -f compose.voice.yaml up -d --no-deps --no-build aivisspeech
 # 模型、BERT 缓存准备好并完成镜像扫描、验收后，才重建机器人：
 docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml -f compose.voice.yaml up -d --no-deps --build nyarbot
 ```
