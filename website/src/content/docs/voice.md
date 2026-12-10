@@ -7,6 +7,8 @@ description: 从一句晚安学习工具意图、外部副作用、取消、冷�
 
 本章对应 [`v1.2.0`](https://github.com/yinyanfr/nyarbot/tree/v1.2.0)。基础章节仍使用各自固定快照，不混用行号。
 
+发布检查发现 1.2.0 完整机器人镜像有 5 Critical／65 High，因此暂停部署。1.2.1 安全跟进改用 Debian 13，并将构建所需 npm／npx／Yarn 留在构建阶段，只把 Node 与应用复制进运行镜像。功能测试通过不等于镜像可发布；实际扫描、CI 与部署状态见对应 PR／Release。
+
 ## 把选择和副作用拆开
 
 ```text

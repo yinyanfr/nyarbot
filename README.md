@@ -4,7 +4,7 @@
 
 一只住在 Telegram 群聊里的傲娇高中生猫娘 AI。
 
-[![Release](https://img.shields.io/badge/release-1.2.0-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.2.1-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.zh-CN.md#前置条件)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -260,7 +260,7 @@ English docs:
 
 ## Release Notes
 
-- 本轮发布版本：[`1.2.0`](CHANGELOG.md)：新增可选日语语音，语音编码器与 CodeAct 升级 FFmpeg 9.1；SQLite 仍为 v7。[发布与回滚](docs/release-1.2.0.zh-CN.md)。最终 CI、镜像扫描与部署状态见对应 Release／PR，旧版本风险接受不自动覆盖新镜像。
+- 本轮发布版本：[`1.2.1`](CHANGELOG.md)：包含 1.2.0 可选日语语音与 FFmpeg 9.1，并修复阻塞其部署的机器人镜像依赖；SQLite 仍为 v7。[发布与回滚](docs/release-1.2.0.zh-CN.md)。最终 CI、镜像扫描与部署状态见对应 Release／PR，旧版本风险接受不自动覆盖新镜像。
 - 最近更新重点：SQLite v7 事件／概念与长期规则记忆；CodeAct 按需读取 Telegram 附件，单文件最多 20 MiB、每轮最多 3 个且合计 40 MiB；预装 PDF／Office／EPUB、压缩包和 FFmpeg 工具，沙盒仍禁网，不自动读取全部附件，不提供 OCR 或语音转写。
 - 升级须同时更新机器人、宿主 broker 和 worker 镜像；无需重启共享 Telegram Bot API 或 Ollama。[部署与安全边界](docs/long-memory-codeact.zh-CN.md) · [教学：CodeAct 与附件读取](https://yinyanfr.github.io/nyarbot/codeact/)
 
