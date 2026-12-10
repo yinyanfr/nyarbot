@@ -68,6 +68,7 @@ import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
 import { getDismissRetryCount } from "./ai-dispatch.js";
 import { telegramSignal } from "../libs/abort.js";
+import { voiceService, isRepeatRequest, isVoiceRequest, type VoiceIntent } from "../libs/voice.js";
 import { notifyActiveRule, notifyRuleCandidate, setupBotRuleHandlers } from "./bot-rules.js";
 import { proposeBotRule, retractBotRule } from "../services/bot-rules.js";
 import {
@@ -553,6 +554,7 @@ function collectRecentBotMessages(
  * where appropriate and dispatching any sticker selected by the model.
  */
 export interface AiTurnDependencies {
+  dispatchVoice?: typeof voiceService.dispatch;
   classifyMessage: typeof classifyMessage;
   generateAiTurn: typeof generateAiTurn;
   rescueSendMessagesFromDraft: typeof rescueSendMessagesFromDraft;
@@ -597,6 +599,7 @@ async function sendAiMessages(
     replyToMessageId: number;
     messages: string[];
     stickerFileId: string | null;
+    voice?: VoiceIntent;
     signal?: AbortSignal;
   },
   dependencies: AiTurnDependencies,
@@ -628,7 +631,7 @@ async function sendAiMessages(
     await dependencies.runtime.recordBotMessages({ messages: [], stickerFileId: fileId });
   };
 
-  if (messages.length === 0) {
+  if (messages.length === 0 && !params.voice) {
     // No text messages — if there's a sticker, send it with a reply reference
     if (stickerFileId) {
       try {
@@ -690,6 +693,57 @@ async function sendAiMessages(
       await trackSticker(stickerFileId);
     } catch (err) {
       logger.warn({ err, stickerFileId }, "sendAiMessages: sticker dispatch failed");
+    }
+  }
+
+  if (!textDispatchFailed) {
+    const currentText = ctx.msg?.text ?? ctx.msg?.caption ?? "";
+    const voiceMarker = await (dependencies.dispatchVoice ?? voiceService.dispatch)({
+      ...(params.voice ? { intent: params.voice } : {}),
+      messages: sentMessages,
+      repeatAllowed: isRepeatRequest(currentText),
+      requested: isVoiceRequest(currentText),
+      ...(signal ? { signal } : {}),
+      send: async ({ data, duration }, voiceSignal) => {
+        const options = {
+          duration,
+          ...(sentMessages.length === 0
+            ? { reply_parameters: { message_id: replyToMessageId } }
+            : {}),
+        };
+        try {
+          await ctx.api.sendVoice(
+            chatId,
+            new InputFile(data, "voice.ogg"),
+            options,
+            telegramSignal(voiceSignal),
+          );
+        } catch (err) {
+          if (!isReplyTargetMissingError(err) || !options.reply_parameters) throw err;
+          voiceSignal.throwIfAborted();
+          await ctx.api.sendVoice(
+            chatId,
+            new InputFile(data, "voice.ogg"),
+            { duration },
+            telegramSignal(voiceSignal),
+          );
+        }
+      },
+    });
+    if (voiceMarker) {
+      sentMessages.push(voiceMarker);
+      await trackText(voiceMarker);
+    } else if (params.voice && messages.length === 0 && !signal?.aborted) {
+      const fallback = "这次没能发出语音喵，稍后再试吧";
+      await sendTextMessageWithReplyFallback({
+        ctx,
+        chatId,
+        replyToMessageId,
+        text: fallback,
+        ...(signal ? { signal } : {}),
+      });
+      sentMessages.push(fallback);
+      await trackText(fallback);
     }
   }
 
@@ -903,6 +957,10 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             }
           : undefined;
       let result = await dependencies.generateAiTurn({
+        voiceRequest: {
+          requested: isVoiceRequest(ctx.msg?.text ?? ctx.msg?.caption ?? ""),
+          repeatAllowed: isRepeatRequest(ctx.msg?.text ?? ctx.msg?.caption ?? ""),
+        },
         ...(ruleMessage?.from && !ruleMessage.sender_chat && !isForwardedMessage(ruleMessage)
           ? {
               knowledgeSource: {
@@ -968,6 +1026,10 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             : MANDATORY_REPLY_HINT;
 
           result = await dependencies.generateAiTurn({
+            voiceRequest: {
+              requested: isVoiceRequest(ctx.msg?.text ?? ctx.msg?.caption ?? ""),
+              repeatAllowed: isRepeatRequest(ctx.msg?.text ?? ctx.msg?.caption ?? ""),
+            },
             userContext: user,
             userMessage,
             recentConversation,
@@ -1144,6 +1206,7 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
           replyToMessageId,
           messages: result.messages,
           stickerFileId: result.stickerFileId,
+          ...(result.voice ? { voice: result.voice } : {}),
           ...(abortSignal ? { signal: abortSignal } : {}),
         },
         dependencies,

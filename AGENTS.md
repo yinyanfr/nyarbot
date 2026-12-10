@@ -50,6 +50,7 @@ node dist/app.js   # run the compiled bot
 - `src/libs/format-telegram.ts` — Markdown→Telegram HTML converter (bold, italic, code, links, LaTeX→Unicode)
 - `src/libs/stickers.ts` — sticker facade: emoji-based lookup only (`getStickerFileId`), random fallback (`pickRandomStickerEmoji`), emoji-by-file-id reverse lookup (`getStickerEmojiByFileId`)
 - `src/libs/telegram-image.ts` — Telegram file download as data URL (no sticker download/conversion)
+- `src/libs/voice.ts` — optional AivisSpeech/Kohaku Japanese TTS, bounded WAV→Ogg/Opus, shared cooldown, cancellation and delivery-only transcript tracking; `compose.voice.yaml` adds the private engine
 - `src/libs/video.ts` — stable video reader backend: native Gemini YouTube understanding and read-only Bilibili MCP transcript/metadata access
 - `src/libs/proactive.ts` — two-stage proactive checker: `probeGate()` (cheap model), `generateAiTurn()` (full model), `ProactiveCallbacks` interface
 - `src/libs/diary.ts` — diary system: rollover timer, Gemini Pro generation, Telegram/GitHub publishing, Pages polling, and Gemini 3.5 Flash-Lite group notice
@@ -79,7 +80,7 @@ node dist/app.js   # run the compiled bot
 - **Language**: The group chat is in Simplified Chinese. System prompt, classification prompt, and bot responses are in Chinese. Match the user's language if they switch.
 - **DeepSeek API**: Base URL is `https://api.deepseek.com` (no `/v1` suffix). Thinking mode is **ON by default** — must explicitly send `thinking: { type: "disabled" }` for simple/fast responses.
 - **Auto-retry**: `@grammyjs/auto-retry` is applied on `bot.api.config` before stream middleware to handle 429 rate limits.
-- **Tool-call architecture**: The model must call `send_message` to speak; raw text output is invisible inner monologue. The `dismiss` tool is a binary speak/silence choice.
+- **Tool-call architecture**: Normal replies require `send_message`; raw text output is invisible inner monologue. Optional `send_voice` registers supplementary Japanese speech, never replacing normal text. Only a current explicit repeat-after-me request may produce voice alone. Morning/night greetings default to a short voice supplement, subject to cooldown. The `dismiss` tool is a binary speak/silence choice.
 - **Dismiss retry**: When triggered (@/reply) but model chooses dismiss, simple/complex retry once; tech does not retry. Falls back to raw text or sticker.
 - **Proactive two-stage probe**: Cheap model first, full model only if probe activates.
 - **Single-group runtime**: Passive and proactive AI turns must go through `groupRuntime` so debounce, `running`, `dirty`, and quiet mode stay coherent.

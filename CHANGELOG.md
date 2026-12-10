@@ -1,6 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] — 2026-12-10
+
+### Added
+
+- Optional Japanese Telegram voice messages through self-hosted AivisSpeech Engine and Kohaku's four styles. Normal replies keep their text; explicit repeat-after-me requests can use voice alone after translation to Japanese. Morning/night greetings attach short voice notes, including `/nighty` and wake-up greetings, subject to cooldown.
+- Bounded synthesis, PCM-WAV to Ogg/Opus encoding, cancellation, proactive stale-result checks and delivery-only transcript tracking. Add a pinned private Docker overlay and checksum-verified model installer; disabled by default without configuration.
+
+### Changed
+
+- Upgrade both the dedicated voice encoder and offline CodeAct FFmpeg/ffprobe to signature-verified, SHA-256-pinned FFmpeg 9.1. Keep CodeAct networking/devices/autodetection disabled; the voice encoder only accepts piped PCM WAV and produces Ogg/Opus.
+- SQLite remains v7. Deploy the rebuilt bot and worker with the matching broker; append the voice overlay only after model installation, Engine readiness and release security checks. Shared Telegram API and Ollama services need no restart.
+
+### Fixed
+
+- Voice-only authorization requires a current explicit repeat request, not quoted, negated or explanatory text. Known wake-up greetings receive a default voice intent even without a literal morning keyword in the generated text.
+
+### Docs
+
+- Add Japanese voice setup, license attribution, bounded delivery/failure behavior, release and rollback procedures, and a course chapter on separating model intent from external delivery.
+- Media-stage tests passed locally on arm64; this is not full production-image security or Telegram playback acceptance. Record final CI, scans and deployment results in the Release and PR rather than assuming earlier 1.1.1 risk acceptance covers new images.
 
 ## [1.1.1] — 2026-12-10
 

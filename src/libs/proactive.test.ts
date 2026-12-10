@@ -40,6 +40,7 @@ function fixture(options: {
   canRun?: boolean;
   runLock?: boolean;
   config?: Partial<ProactiveDependencies["config"]>;
+  dispatchVoice?: ProactiveDependencies["dispatchVoice"];
 }) {
   let revision = 1;
   const probes: unknown[] = [];
@@ -66,6 +67,7 @@ function fixture(options: {
     },
   };
   const dependencies: Partial<ProactiveDependencies> = {
+    dispatchVoice: options.dispatchVoice ?? (async () => null),
     config: {
       ...awaitConfig(),
       proactiveCheckIntervalMs: 1_000,
@@ -136,6 +138,62 @@ function callbacks(overrides: Partial<ProactiveCallbacks> = {}): ProactiveCallba
     ...overrides,
   };
 }
+
+test("proactive greeting appends voice only after text and exposes a post-synthesis freshness gate", async () => {
+  let sentText = false;
+  let sentVoice = false;
+  const f = fixture({
+    turn: async () => ({ action: "send", messages: ["早安喵"], stickerFileId: null }),
+    dispatchVoice: async (params) => {
+      assert.equal(sentText, true);
+      assert.equal(params.repeatAllowed, undefined);
+      assert.equal(params.canSend?.(), true);
+      assert.deepEqual(params.messages, ["早安喵"]);
+      await params.send({ data: Buffer.from("OggS"), duration: 1 }, params.signal!);
+      return "[日语语音・ノーマル] おはようにゃ。";
+    },
+  });
+  const cb = callbacks({
+    sendText: async () => {
+      sentText = true;
+      return true;
+    },
+    sendVoice: async () => {
+      sentVoice = true;
+    },
+  });
+  f.checker.startProactiveChecker(cb);
+  await f.checker.checkNow(cb);
+  f.checker.stopProactiveChecker();
+  assert.equal(sentVoice, true);
+  assert.deepEqual((f.turns[0] as { messages: string[] }).messages, [
+    "早安喵",
+    "[日语语音・ノーマル] おはようにゃ。",
+  ]);
+});
+
+test("proactive failed text prevents voice; conversation changes during synthesis invalidate voice", async () => {
+  const failed = fixture({
+    dispatchVoice: async () => assert.fail("no voice after failed text"),
+  });
+  const cb = callbacks({ sendText: async () => false, sendVoice: async () => assert.fail() });
+  failed.checker.startProactiveChecker(cb);
+  await failed.checker.checkNow(cb);
+  failed.checker.stopProactiveChecker();
+  const stale = fixture({
+    dispatchVoice: async (params) => {
+      assert.equal(params.canSend?.(), true);
+      stale.changeRevision();
+      assert.equal(params.canSend?.(), false);
+      return null;
+    },
+  });
+  const freshCb = callbacks({ sendVoice: async () => assert.fail("stale voice") });
+  stale.checker.startProactiveChecker(freshCb);
+  await stale.checker.checkNow(freshCb);
+  stale.checker.stopProactiveChecker();
+  assert.deepEqual((stale.turns[0] as { messages: string[] }).messages, ["reply"]);
+});
 
 test("filters stale, consumed, status-url, bot, and system messages from candidates", async () => {
   const f = fixture({

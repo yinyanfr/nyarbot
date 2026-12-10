@@ -21,8 +21,27 @@ test("loads defaults and explicit overrides", () => {
   assert.equal(config.databaseBackupSchedule, "23:59");
   assert.equal(config.telegramApiRoot, "https://api.telegram.org");
   assert.equal(config.telegramLocalFileDirectory, "");
+  assert.equal(config.aivisSpeechUrl, "");
 });
 
+test("AivisSpeech endpoint accepts only a configured HTTP origin", () => {
+  assert.equal(
+    loadConfig({ ...base, AIVISSPEECH_URL: "http://localhost:10101/" }).aivisSpeechUrl,
+    "http://localhost:10101",
+  );
+  for (const url of [
+    "file:///tmp",
+    "http://user:secret@engine",
+    "http://engine/?token=x",
+    "http://engine/#x",
+    "http://engine/path",
+  ])
+    assert.throws(() => loadConfig({ ...base, AIVISSPEECH_URL: url }), /AIVISSPEECH_URL/);
+  assert.equal(
+    loadConfig({ ...base, VOICE_FFMPEG_PATH: "/custom/ffmpeg" }).voiceFfmpegPath,
+    "/custom/ffmpeg",
+  );
+});
 test("custom Telegram API configuration validates endpoint and local directory", () => {
   const config = loadConfig({
     ...base,

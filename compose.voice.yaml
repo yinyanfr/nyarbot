@@ -1,0 +1,52 @@
+# Optional: append after the existing compose files. No public/listening host port.
+services:
+  nyarbot:
+    environment:
+      AIVISSPEECH_URL: http://aivisspeech:10101
+      VOICE_FFMPEG_PATH: /usr/local/bin/ffmpeg
+    networks:
+      - default
+      - voice
+
+  aivisspeech:
+    image: ghcr.io/aivis-project/aivisspeech-engine:cpu-1.2.0@sha256:5799c94c3594501be80eeda62106f15439a858c1630d25d1385576581433b192
+    user: "1000:1000"
+    command:
+      - .venv/bin/python
+      - ./run.py
+      - --host
+      - 0.0.0.0
+      - --cpu_num_threads
+      - "2"
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 4g
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ./data/aivisspeech
+        target: /home/user/.local/share/AivisSpeech-Engine-Dev
+        bind:
+          create_host_path: false
+    networks:
+      - voice
+    healthcheck:
+      test:
+        - CMD
+        - .venv/bin/python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:10101/version', timeout=3).read()"
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+    stop_grace_period: 30s
+
+networks:
+  # Outbound access permits the first BERT cache download; no host port is published.
+  voice:
+    driver: bridge

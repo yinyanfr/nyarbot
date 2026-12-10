@@ -2,6 +2,12 @@
 
 ## 环境变量
 
+### 可选日语语音（1.2.0）
+
+`AIVISSPEECH_URL` 留空默认禁用；Mac GUI 使用 `http://127.0.0.1:10101`。`VOICE_FFMPEG_PATH` 默认 `ffmpeg`，Mac 可设 `/opt/homebrew/bin/ffmpeg`。Docker 最后追加 `compose.voice.yaml`，使用私有 Engine 和镜像内编码器。固定コハク四风格、安装与署名见[语音指南](voice.zh-CN.md)；发布前扫描与回滚见[发布指南](release-1.2.0.zh-CN.md)。
+
+稳定工具 `send_voice` 只登记日语语音意图；正常回复仍须 `send_message`，仅当前明确学舌可以纯语音。
+
 ### 复用现有自建 Telegram Bot API
 
 默认仍使用官方 API。设置 `TELEGRAM_API_ROOT` 可切换 HTTP(S) 端点；本地模式还需配置 `TELEGRAM_LOCAL_FILE_DIRECTORY`，将 Bot API 数据目录以相同绝对路径只读挂载，以支持图片读取。只允许读取当前 Token 对应目录内的文件，图片上限仍为 10 MiB。

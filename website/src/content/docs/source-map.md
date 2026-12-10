@@ -23,6 +23,10 @@ node --import=./dist/test-setup.js --test \
 
 ## 先找到负责的目录
 
+### 1.2.0 语音专题
+
+[日语语音](../voice/)使用 [`v1.2.0`](https://github.com/yinyanfr/nyarbot/tree/v1.2.0)。入口为 `src/libs/voice.ts`、`src/handlers/reply-and-track.ts` 和 `compose.voice.yaml`。普通测试模拟 Engine；真实合成测试需显式开启，不发送 Telegram。生产镜像扫描、Telegram 播放与翻译验收不能用单元测试替代。
+
 ### 事件与规则专题：统一使用 v7
 
 [持续事件与概念](../event-concept-memory/)和[长久记忆与规则审批](../long-term-rules/)统一使用 SQLite v7 的已部署提交 [`a9a2dc3`](https://github.com/yinyanfr/nyarbot/tree/a9a2dc30f56bd2904c58c7cf924b123d38225aa8)。运行这两章测试时，在独立练习副本中将下方 `git switch --detach` 的提交替换为 `a9a2dc30f56bd2904c58c7cf924b123d38225aa8`，再安装和编译。

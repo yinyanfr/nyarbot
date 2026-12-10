@@ -43,6 +43,7 @@ function fixture(reply: (...args: unknown[]) => Promise<unknown>) {
     pushed,
     recorded,
     touched: () => touched,
+    dependencies,
   };
 }
 
@@ -61,6 +62,33 @@ test("sends HTML with reply target and tracks exactly once", async () => {
   assert.equal(setup.pushed[0]?.[5], "command_help");
 });
 
+test("only delivered nighty/wake-up greeting text schedules supplementary voice", async () => {
+  const scheduled: string[] = [];
+  const setup = fixture(async () => undefined);
+  const intents: unknown[] = [];
+  setup.dependencies.scheduleGreetingVoice = (_ctx, text, intent) => {
+    scheduled.push(text);
+    intents.push(intent);
+  };
+  await setup.run(setup.ctx, "晚安安", 7, false, "command_nighty");
+  const morning = "大哥哥终于醒啦，昨晚睡得好吗喵？";
+  await setup.run(setup.ctx, morning, 8, true, "morning_greeting");
+  await setup.run(setup.ctx, "普通消息", 9);
+  assert.deepEqual(scheduled, ["晚安安", morning]);
+  assert.deepEqual(intents, [
+    { text: "おやすみにゃ。いい夢を見てね。", style: "ねむたい", mode: "supplement" },
+    {
+      text: "おはようにゃ。今日も一緒にがんばろうね。",
+      style: "ノーマル",
+      mode: "supplement",
+    },
+  ]);
+  const failed = fixture(async () => {
+    throw new Error("network");
+  });
+  failed.dependencies.scheduleGreetingVoice = () => assert.fail("undelivered greeting");
+  await failed.run(failed.ctx, "晚安安", 7, false, "command_nighty");
+});
 test("falls back from rejected HTML to plain text", async () => {
   const calls: unknown[][] = [];
   const setup = fixture(async (...args) => {

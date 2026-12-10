@@ -1,5 +1,9 @@
 # Architecture
 
+## Optional voice delivery (1.2.0)
+
+`src/libs/voice.ts` handles Japanese synthesis through a private AivisSpeech Engine, followed by an independent bounded FFmpeg 9.1 PCM-WAV → Ogg/Opus encoder. `send_voice` registers intent only. Normal text is delivered first; only current explicit repeat requests can authorize voice alone. Passive, greeting and proactive paths share cooldown/cancellation, and proactive delivery rechecks freshness after synthesis. Only successfully sent audio is recorded. Engine failures retain text; CodeAct stays offline and is never used for TTS. See [voice boundaries and setup](voice.zh-CN.md).
+
 nyarbot is a Telegram bot written in TypeScript (ESM) with one configured group runtime, a configurable catgirl persona, and a separate private-admin command path.
 
 ## Single-Group Runtime

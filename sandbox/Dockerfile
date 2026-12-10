@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        build-essential pkg-config nasm xz-utils libx264-dev libopus-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 # Upstream PGP signature verified against FCF986EA15E6E293A5644F10B4322F04D67658D8.
-ADD --checksum=sha256:d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f \
-    https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz /tmp/ffmpeg.tar.xz
+ADD --checksum=sha256:1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 \
+    https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz /tmp/ffmpeg.tar.xz
 RUN mkdir /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
     && cd /tmp/ffmpeg \
     && ./configure --prefix=/opt/ffmpeg --disable-autodetect --disable-network \

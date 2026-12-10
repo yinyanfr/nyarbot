@@ -24,7 +24,7 @@ export default defineConfig({
           label: "进阶：连续性、约定与执行边界",
           items: ["event-concept-memory", "long-term-rules", "codeact"],
         },
-        { label: "从能跑到可靠", items: ["routing", "diary", "capstone"] },
+        { label: "从能跑到可靠", items: ["routing", "diary", "voice", "capstone"] },
         { label: "查阅", items: ["glossary", "source-map"] },
       ],
     }),

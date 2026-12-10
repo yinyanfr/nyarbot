@@ -123,6 +123,155 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
 
+test("voice tool stays present when disabled and never synthesizes during model generation", async () => {
+  const f = scripted([
+    async (call) => {
+      assert.match(
+        String(
+          await runTool(call, "send_voice", {
+            text: "おはよう。",
+            style: "ノーマル",
+            mode: "supplement",
+          }),
+        ),
+        /未启用/,
+      );
+      await runTool(call, "send_message", { text: "早安" });
+      return result("", ["send_voice", "send_message"]);
+    },
+  ]);
+  const reply = await turn(f.dependencies, { voiceEnabled: false });
+  assert.equal(reply.action, "send");
+  if (reply.action === "send") assert.equal(reply.voice, undefined);
+});
+
+test("Japanese supplement is bounded to one intent and does not replace ordinary text", async () => {
+  const f = scripted([
+    async (call) => {
+      assert.match(
+        String(
+          await runTool(call, "send_voice", {
+            text: "中文",
+            style: "ノーマル",
+            mode: "supplement",
+          }),
+        ),
+        /日语/,
+      );
+      assert.match(
+        String(
+          await runTool(call, "send_voice", {
+            text: "おはようにゃ。",
+            style: "ノーマル",
+            mode: "repeat",
+          }),
+        ),
+        /不是明确/,
+      );
+      assert.match(
+        String(
+          await runTool(call, "send_voice", {
+            text: "おはようにゃ。",
+            style: "あまあま",
+            mode: "supplement",
+          }),
+        ),
+        /尚未发送/,
+      );
+      assert.match(
+        String(
+          await runTool(call, "send_voice", {
+            text: "おやすみ。",
+            style: "ねむたい",
+            mode: "supplement",
+          }),
+        ),
+        /最多一条/,
+      );
+      await runTool(call, "send_message", { text: "早安喵" });
+      return result("", ["send_voice", "send_message"]);
+    },
+  ]);
+  const reply = await turn(f.dependencies, { voiceEnabled: true });
+  assert.equal(reply.action, "send");
+  if (reply.action === "send") {
+    assert.deepEqual(reply.messages, ["早安喵"]);
+    assert.equal(reply.voice?.style, "あまあま");
+  }
+  const only = scripted([
+    async (call) => {
+      await runTool(call, "send_voice", {
+        text: "こんにちは。",
+        style: "ノーマル",
+        mode: "supplement",
+      });
+      return result("", ["send_voice"]);
+    },
+  ]);
+  assert.equal((await turn(only.dependencies, { voiceEnabled: true })).action, "dismiss");
+});
+
+test("only a program-authorized current repeat request can return voice-only, even alongside dismiss", async () => {
+  const f = scripted([
+    async (call) => {
+      await runTool(call, "send_voice", {
+        text: "大好きだよ。",
+        style: "あまあま",
+        mode: "repeat",
+      });
+      await runTool(call, "dismiss");
+      return result("", ["send_voice", "dismiss"]);
+    },
+  ]);
+  const reply = await turn(f.dependencies, {
+    voiceEnabled: true,
+    userMessage: "跟我念：我喜欢你",
+    voiceRequest: { repeatAllowed: true, requested: true },
+  });
+  assert.equal(reply.action, "send");
+  if (reply.action === "send") {
+    assert.deepEqual(reply.messages, []);
+    assert.equal(reply.voice?.text, "大好きだよ。");
+  }
+});
+
+test("same-step memory and knowledge reads roll back registered voice as well as text", async () => {
+  for (const name of ["recallMemory", "searchEvents"]) {
+    const f = scripted([
+      async (call) => {
+        const prepare = call.prepareStep as (params: { stepNumber: number }) => Promise<unknown>;
+        await prepare({ stepNumber: 0 });
+        await runTool(call, "send_voice", {
+          text: "こんにちは。",
+          style: "ノーマル",
+          mode: "repeat",
+        });
+        await runTool(
+          call,
+          name,
+          name === "recallMemory" ? { mode: "recent", limit: 1 } : { activeOnly: false },
+        );
+        assert.match(
+          String(
+            await runTool(call, "send_voice", {
+              text: "こんにちは。",
+              style: "ノーマル",
+              mode: "repeat",
+            }),
+          ),
+          /检索结果/,
+        );
+        return result("", [name]);
+      },
+    ]);
+    const reply = await turn(f.dependencies, {
+      voiceEnabled: true,
+      voiceRequest: { repeatAllowed: true, requested: true },
+    });
+    assert.equal(reply.action, "dismiss");
+  }
+});
+
 test("shared event directory and exact concepts are untrusted context; lookup precedes the answer", async () => {
   const fake = scripted([
     async (call) => {
@@ -984,6 +1133,7 @@ describe("main turn architecture", () => {
       assert.ok(call.abortSignal.aborted);
       assert.deepEqual(Object.keys(call.tools ?? {}), [
         "send_message",
+        "send_voice",
         "dismiss",
         "saveMemory",
         "recallMemory",

@@ -27,6 +27,7 @@ import { createTelegramFileResolver, readTelegramFile } from "./libs/telegram-fi
 import { closeVideoReader } from "./libs/video.js";
 import { DatabaseBackupService } from "./libs/database-backup.js";
 import { telegramSignal } from "./libs/abort.js";
+import { voiceService } from "./libs/voice.js";
 
 type BotContext = import("./handlers/context.js").BotContext;
 
@@ -298,6 +299,15 @@ export function createProductionApplication(
     },
     startBackgroundServices() {
       const proactiveCallbacks: ProactiveCallbacks = {
+        sendVoice: async ({ data, duration }, signal) => {
+          signal.throwIfAborted();
+          await bot.api.sendVoice(
+            runtimeConfig.tgGroupId,
+            new InputFile(data, "voice.ogg"),
+            { duration },
+            telegramSignal(signal),
+          );
+        },
         resolveTelegramFile: createTelegramFileResolver(
           (fileId, signal) => bot.api.getFile(fileId, telegramSignal(signal)),
           dependencies.readTelegramFile ?? readTelegramFile,
@@ -479,6 +489,7 @@ export function createProductionApplication(
       bufferSaveTimer.unref?.();
     },
     async stopBackgroundServices() {
+      voiceService.close();
       dependencies.stopProactiveChecker();
       if (diaryTimer) dependencies.clearInterval(diaryTimer);
       if (wordcloudTimer) dependencies.clearInterval(wordcloudTimer);

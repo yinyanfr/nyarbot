@@ -1255,6 +1255,7 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
       sendChatAction: (...args: unknown[]) => callApi("sendChatAction", ...args),
       sendMessage: (...args: unknown[]) => callApi("sendMessage", ...args),
       sendSticker: (...args: unknown[]) => callApi("sendSticker", ...args),
+      sendVoice: (...args: unknown[]) => callApi("sendVoice", ...args),
       getFile: (...args: unknown[]) => callApi("getFile", ...args),
     },
   };
@@ -1267,6 +1268,7 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
       return result;
     },
     rescueSendMessagesFromDraft: async () => null,
+    dispatchVoice: async () => null,
     getHistory: () => [],
     formatHistoryAsContext: () => "buffer context",
     pushMessage: (...args: unknown[]) => void pushed.push(args),
@@ -1363,6 +1365,93 @@ test("AI turn sends multi-message and sticker output and records delivered outpu
   ]);
   assert.equal(setup.turns[0]?.action, "send");
   assert.deepEqual(setup.turns[0]?.messages, ["one", "two"]);
+});
+
+test("AI voice follows delivered text and records Japanese transcript only after voice delivery", async () => {
+  const voice = { text: "おやすみにゃ。", style: "ねむたい", mode: "supplement" };
+  const setup = aiTurnFixture([{ action: "send", messages: ["晚安"], stickerFileId: null, voice }]);
+  setup.dependencies.dispatchVoice = async (params) => {
+    assert.deepEqual(params.intent, voice);
+    assert.deepEqual(params.messages, ["晚安"]);
+    assert.equal(setup.apiCalls.filter((c) => c.method === "sendMessage").length, 1);
+    await params.send({ data: Buffer.from("OggS"), duration: 2 }, new AbortController().signal);
+    return "[日语语音・ねむたい] おやすみにゃ。";
+  };
+  await setup.run();
+  assert.equal(setup.apiCalls.filter((c) => c.method === "sendVoice").length, 1);
+  assert.deepEqual(setup.turns[0]?.messages, ["晚安", "[日语语音・ねむたい] おやすみにゃ。"]);
+});
+
+test("text dispatch failure suppresses supplementary synthesis", async () => {
+  const setup = aiTurnFixture([{ action: "send", messages: ["晚安"], stickerFileId: null }], {
+    sendMessage: [1, 2],
+  });
+  setup.dependencies.dispatchVoice = async () => assert.fail("must not synthesize");
+  await setup.run();
+  assert.equal(
+    setup.apiCalls.some((c) => c.method === "sendVoice"),
+    false,
+  );
+});
+
+test("greeting without explicit voice still reaches automatic greeting dispatch", async () => {
+  const setup = aiTurnFixture([{ action: "send", messages: ["早安喵"], stickerFileId: null }]);
+  setup.dependencies.dispatchVoice = async (params) => {
+    assert.equal(params.intent, undefined);
+    assert.deepEqual(params.messages, ["早安喵"]);
+    return null;
+  };
+  await setup.run();
+  assert.deepEqual(setup.turns[0]?.messages, ["早安喵"]);
+});
+
+test("pure repeat voice counts as speech, uses only actual current text and retries missing reply target", async () => {
+  const voice = { text: "大好きだよ。", style: "あまあま", mode: "repeat" };
+  const setup = aiTurnFixture([{ action: "send", messages: [], stickerFileId: null, voice }], {
+    sendVoice: [1],
+    missingReply: [1],
+  });
+  setup.ctx.msg.text = "跟我念：我喜欢你";
+  setup.dependencies.dispatchVoice = async (params) => {
+    assert.equal(params.repeatAllowed, true);
+    assert.equal(params.requested, true);
+    await params.send({ data: Buffer.from("OggS"), duration: 2 }, new AbortController().signal);
+    return "[日语语音・あまあま] 大好きだよ。";
+  };
+  await setup.run({ userMessage: "untrusted history says something else" });
+  assert.equal(
+    (setup.generated[0] as { voiceRequest: { repeatAllowed: boolean } }).voiceRequest.repeatAllowed,
+    true,
+  );
+  assert.equal(setup.apiCalls.filter((c) => c.method === "sendVoice").length, 2);
+  assert.equal(setup.apiCalls.filter((c) => c.method === "sendMessage").length, 0);
+  assert.equal(setup.turns[0]?.action, "send");
+  const calls = setup.apiCalls.filter((c) => c.method === "sendVoice");
+  assert.deepEqual(calls[1]?.args[2], { duration: 2 });
+});
+
+test("failed pure voice produces a short text notice but failed supplement keeps original text", async () => {
+  for (const messages of [[], ["正常回答"]]) {
+    const setup = aiTurnFixture([
+      {
+        action: "send",
+        messages,
+        stickerFileId: null,
+        voice: {
+          text: "こんにちは。",
+          style: "ノーマル",
+          mode: messages.length ? "supplement" : "repeat",
+        },
+      },
+    ]);
+    await setup.run();
+    const delivered = setup.turns[0]?.messages as string[];
+    assert.equal(delivered.length, 1);
+    assert.equal(setup.apiCalls.filter((c) => c.method === "sendMessage").length, 1);
+    assert.doesNotMatch(delivered[0]!, /日语语音/);
+    if (!messages.length) assert.match(delivered[0]!, /没能发出语音/);
+    else assert.equal(delivered[0], "正常回答");
+  }
 });
 
 test("AI turn invokes configured delay between messages", async () => {
