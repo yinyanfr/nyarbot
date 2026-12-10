@@ -259,7 +259,11 @@ test(
       id,
       command: `node -e "console.log(6*7)"
 python - <<'PY'
-import os, socket, numpy, sympy, simpy
+import os, shutil, socket, sqlite3, numpy, sympy, simpy
+assert os.getuid() == 65534
+assert sqlite3.sqlite_version_info >= (3, 42, 0)
+assert sqlite3.connect(':memory:').execute('select 6 * 7').fetchone()[0] == 42
+assert all(shutil.which(name) is None for name in ('npm', 'npx', 'corepack', 'yarn', 'pip', 'pip3'))
 assert not os.path.exists('/app/data')
 assert not os.path.exists('/var/run/docker.sock')
 assert not any('KEY' in k or 'TOKEN' in k for k in os.environ)
