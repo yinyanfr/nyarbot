@@ -3,7 +3,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { createCodeActBroker, runDocker, sandboxArgs } from "./codeact-broker.js";
+import { createCodeActBroker, runDocker, sandboxArgs, SANDBOX_IMAGE } from "./codeact-broker.js";
 import { TELEGRAM_FILE_MAX_BYTES } from "../libs/codeact-limits.js";
 
 test("file imports use only bounded stdin and generated sandbox paths, never host copies", async (t) => {
@@ -311,7 +311,14 @@ test(
   "real gVisor sandbox: runtimes, libraries, network and filesystem isolation",
   { skip: process.env.CODEACT_INTEGRATION !== "1" },
   async (t) => {
-    const broker = createCodeActBroker(runDocker);
+    // Test an immutable candidate image without retagging production's worker.
+    const broker = createCodeActBroker((args, input, timeoutMs) =>
+      runDocker(
+        args.map((arg) => (arg === SANDBOX_IMAGE ? (process.env.CODEACT_TEST_IMAGE ?? arg) : arg)),
+        input,
+        timeoutMs,
+      ),
+    );
     t.after(() => broker.close());
     const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
     const imported = (await broker.dispatch({
@@ -330,6 +337,27 @@ from ebooklib import epub
 import json, subprocess
 assert open('${imported.path}', 'rb').read() == bytes([0,255,10])
 assert all(shutil.which(name) for name in ('file','jq','unzip','7z','ffmpeg','ffprobe','safe-extract','read-epub'))
+protocols = subprocess.check_output(['ffmpeg', '-hide_banner', '-protocols'], text=True).split()
+assert 'file' in protocols and 'pipe' in protocols
+assert not {'http','https','tcp','tls','udp','rtmp','rist','srt'} & set(protocols)
+packages = subprocess.check_output(['dpkg-query', '-W', '-f=\${Package}\\n'], text=True).split()
+assert not {'libxml2','libmbedcrypto16','librist4'} & set(packages)
+from lxml import etree
+assert etree.LIBXML_VERSION >= (2, 11, 0)
+import wave
+with wave.open('/work/sound.wav', 'wb') as audio:
+    audio.setnchannels(1)
+    audio.setsampwidth(2)
+    audio.setframerate(48000)
+    audio.writeframes(bytes(9600))
+subprocess.run(['ffmpeg','-v','error','-i','/work/sound.wav','-c:a','libopus','/work/sound.ogg'], check=True)
+open('/work/frame.rgb','wb').write(bytes(16 * 16 * 3))
+subprocess.run(['ffmpeg','-v','error','-f','rawvideo','-pixel_format','rgb24','-video_size','16x16',
+                '-i','/work/frame.rgb','-frames:v','1','-c:v','libx264','/work/video.mp4'], check=True)
+for path, codec in (('/work/sound.ogg', 'opus'), ('/work/video.mp4', 'h264')):
+    probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+                                               'stream=codec_name','-of','json',path]))
+    assert probe['streams'][0]['codec_name'] == codec
 book = epub.EpubBook()
 book.set_identifier('test')
 book.set_title('Test Book')
