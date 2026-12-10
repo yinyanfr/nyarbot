@@ -182,3 +182,7 @@ AI text and other Markdown-enabled reply paths are processed through `formatForT
 ## Typing Indicator
 
 A `sendChatAction("typing")` is sent at the start of `handleAiTurn()` and after each dismiss retry, so users see "typing..." while the AI generates.
+
+# Optional voice (1.2.0)
+
+When enabled, normal replies retain text and may attach short Japanese speech. A current explicit repeat-after-me request can be translated to Japanese and sent as voice alone. `/nighty` and existing wake-up greetings default to a voice supplement, subject to shared cooldown; no new scheduled greetings or proactive triggers are added. See the [voice guide](voice.zh-CN.md).

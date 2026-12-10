@@ -90,6 +90,20 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
       );
     }
     const telegramLocalFileDirectory = process.env.TELEGRAM_LOCAL_FILE_DIRECTORY || "";
+    const aivisSpeechUrl = (env.AIVISSPEECH_URL ?? "").replace(/\/+$/, "");
+    if (aivisSpeechUrl) {
+      const url = new URL(aivisSpeechUrl);
+      if (
+        !["http:", "https:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        url.pathname !== "/"
+      ) {
+        throw new Error("Invalid AIVISSPEECH_URL: use an HTTP(S) origin without credentials");
+      }
+    }
     if (telegramLocalFileDirectory && !isAbsolute(telegramLocalFileDirectory)) {
       throw new Error(
         "Invalid environment variable: TELEGRAM_LOCAL_FILE_DIRECTORY must be an absolute path",
@@ -140,6 +154,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
       botPersonaReading: process.env.BOT_PERSONA_READING ?? "はるみ にゃる",
       botApiKey: process.env.BOT_API_KEY!,
       telegramApiRoot,
+      aivisSpeechUrl,
+      voiceFfmpegPath: env.VOICE_FFMPEG_PATH || "ffmpeg",
       telegramLocalFileDirectory,
       tgAdminUid: process.env.TG_ADMIN_UID!,
       codeactSocketPath: process.env.CODEACT_SOCKET_PATH ?? "",

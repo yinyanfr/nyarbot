@@ -197,6 +197,7 @@ function createProductionDependencies(): {
   api: {
     sendMessage(chatId: string, text: string, options?: unknown): Promise<unknown>;
     sendSticker(chatId: string, sticker: string): Promise<unknown>;
+    sendVoice(chatId: string, voice: InputFile, options?: unknown): Promise<unknown>;
     sendChatAction(chatId: string, action: string): Promise<unknown>;
     getFile(fileId: string): Promise<{ file_path?: string }>;
     sendPhoto(chatId: string, photo: unknown, options?: unknown): Promise<unknown>;
@@ -218,6 +219,10 @@ function createProductionDependencies(): {
     },
     async sendSticker(chatId: string, sticker: string) {
       calls.push(`sticker:${chatId}:${sticker}`);
+      return {};
+    },
+    async sendVoice(chatId: string, voice: InputFile, options?: unknown) {
+      calls.push(`voice:${chatId}:${voice.filename}:${JSON.stringify(options)}`);
       return {};
     },
     async sendChatAction(chatId: string, action: string) {
@@ -322,6 +327,11 @@ test("production wiring starts services, dispatches callbacks, timers, and clean
   assert.ok(fixture.callbacks.wordcloud);
   assert.equal(await fixture.callbacks.proactive.sendText("hello"), true);
   assert.equal(await fixture.callbacks.proactive.sendSticker("sticker-id"), true);
+  await fixture.callbacks.proactive.sendVoice!(
+    { data: Buffer.from("OggS"), duration: 2 },
+    new AbortController().signal,
+  );
+  assert.ok(fixture.calls.includes('voice:-1:voice.ogg:{"duration":2}'));
   await fixture.callbacks.proactive.sendChatAction("typing");
   assert.equal(await fixture.callbacks.proactive.resolveTelegramFileAsDataUrl("missing"), null);
   assert.equal(

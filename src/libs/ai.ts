@@ -66,6 +66,7 @@ import {
   type KnowledgeRetirement,
 } from "./knowledge.js";
 import type { RuntimeEventRecord } from "../services/persistence.js";
+import { validateVoice, voiceSchema, type VoiceIntent } from "./voice.js";
 
 type LanguageModelV3 = Parameters<typeof wrapLanguageModel>[0]["model"];
 
@@ -814,6 +815,7 @@ export type AiTurnResult =
       action: "send";
       messages: string[];
       stickerFileId: string | null;
+      voice?: VoiceIntent;
       metrics?: AiTurnMetrics;
       toolCallNames?: string[];
     }
@@ -849,6 +851,9 @@ export interface StrokeResponseOptions {
 // ---------------------------------------------------------------------------
 
 export interface GenerateOptions {
+  voiceEnabled?: boolean;
+  /** Derived from the current Telegram message, never from history or tool arguments. */
+  voiceRequest?: { requested: boolean; repeatAllowed: boolean };
   /** Program-authenticated current speaker; never derived from model arguments or history. */
   knowledgeSource?: { messageId: number; uid: string };
   /** Trusted per-update capability; never derive an actor from model arguments/history. */
@@ -1351,7 +1356,16 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
       ...(requireImageUnderstanding ? { hasImageUnderstanding } : {}),
       ...(allowPersistentTools != null ? { allowPersistentTools } : {}),
       ...(preferAdvisor ? { preferAdvisor } : {}),
-    }) + recallHint;
+    }) +
+    recallHint +
+    `\n<voice_policy enabled="${opts.voiceEnabled ?? !!config.aivisSpeechUrl}">
+send_message 负责正常文字回复。send_voice 只登记一条附加的日语语音，不能替代正常文字，不能朗读中文或外语；需要时先译成自然日语，外文人名转片假名。
+仅当前用户明确要求跟读/学舌/说一句话时，可用 mode=repeat 单独发语音，无需另发同义中文。普通语音回答仍需文字。
+当前允许纯学舌语音：${opts.voiceRequest?.repeatAllowed ? "是" : "否"}。
+平时语音只偶尔用于卖萌，不要每次调用；早安、晚安问候默认附带一句简短日语语音，台词结合语境。
+风格：ノーマル=日常/早安，あまあま=撒娇亲昵，せつなめ=委屈不舍，ねむたい=困倦/晚安。每轮最多一条、120字符、30秒，不要长篇朗读。
+工具登记不等于已成功发送。服务未启用时只发文字。
+</voice_policy>`;
 
   const promptText = systemHint
     ? `${sessionContext}\n\n${knowledgeContext}\n\n${prefetchedContextBlock}\n\n${systemHint}\n\n${userMessage}\n\n${lateBinding}${attachmentContext}`
@@ -1389,6 +1403,8 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
 
   // Mutable state captured by tool closures
   const sentMessages: string[] = [];
+  let voice: VoiceIntent | undefined;
+  let stepVoiceStart: VoiceIntent | undefined;
   let stepMessageStart = 0;
   let recallingThisStep = false;
   let memoryReadCount = 0;
@@ -1401,7 +1417,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
 
   const sendMessageTool = tool({
     description:
-      "向群聊发送一条消息。这是你向群里说话的唯一方式——不调用这个工具就是沉默。" +
+      "向群聊发送一条文字消息。正常回复必须用此工具；只有明确学舌请求可用 send_voice 单独发日语语音。" +
       "你可以多次调用 send_message 来发送多条短消息（像真人打字一样一条一条发），但大部分时候一条就够了。" +
       "每条消息应该简短自然，一条消息说一个想法。",
     inputSchema: z.object({
@@ -1412,6 +1428,26 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
         return "本步正在查询记忆；请先阅读工具结果，在下一步重新组织回复并调用 send_message。";
       sentMessages.push(text);
       return "消息已发送 ✓";
+    },
+  });
+
+  const sendVoiceTool = tool({
+    description:
+      "登记本轮一条简短日语语音，实际在文字成功发送后附加发送，不代替文字。" +
+      "仅明确跟读/学舌请求可用 repeat 只发语音；中文/外语先译日语。早晚安默认附一句。四种风格按语境选。",
+    inputSchema: voiceSchema,
+    execute: async (input) => {
+      if (!(opts.voiceEnabled ?? !!config.aivisSpeechUrl)) return "语音服务未启用，请用文字回复";
+      if (recallingThisStep) return "请先读检索结果，下一步再登记语音";
+      if (voice) return "本轮已登记语音，最多一条";
+      if (input.mode === "repeat" && !opts.voiceRequest?.repeatAllowed)
+        return "当前消息不是明确学舌请求，请用 supplement 并发送正常文字";
+      try {
+        voice = validateVoice(input);
+      } catch {
+        return "只接受120字符内的日语台词；先翻译成日语，外文名字转片假名";
+      }
+      return "语音已登记，尚未发送；除明确学舌外仍须调用 send_message";
     },
   });
 
@@ -1447,6 +1483,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
       // Discard any answer drafted in the same model step, even if send_message ran first.
       recallingThisStep = true;
       sentMessages.splice(stepMessageStart);
+      voice = stepVoiceStart;
       const subjectUid = uid ?? userContext.uid;
       if (recallIntent === "explicit" && subjectUid !== userContext.uid)
         return { ok: false, reason: "此请求只查询当前发言者自己的记忆" };
@@ -2204,6 +2241,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
       execute: async (query) => {
         recallingThisStep = true;
         sentMessages.splice(stepMessageStart);
+        voice = stepVoiceStart;
         if (++knowledgeReads > 2) return { ok: false, reason: "本轮事件/概念查询预算已用完" };
         const records = await dependencies.knowledge.searchKnowledge({
           kind,
@@ -2263,6 +2301,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
     messages,
     tools: {
       send_message: sendMessageTool,
+      send_voice: sendVoiceTool,
       dismiss: dismissTool,
       saveMemory: saveMemoryTool,
       recallMemory: recallMemoryTool,
@@ -2299,6 +2338,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
     },
     prepareStep: async ({ stepNumber }) => {
       stepMessageStart = sentMessages.length;
+      stepVoiceStart = voice;
       recallingThisStep = false;
       if (stepNumber === 0 && recallIntent === "explicit") {
         return { toolChoice: { type: "tool", toolName: "recallMemory" } };
@@ -2399,7 +2439,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
       { tier, needsSearch, toolCallNames },
       "generateAiTurn: search was needed but webSearch was not called",
     );
-    if (sentMessages.length > 0 && allowWebSearch !== false && !mandatorySearchHint) {
+    if ((sentMessages.length > 0 || voice) && allowWebSearch !== false && !mandatorySearchHint) {
       return generateAiTurn({ ...opts, abortSignal, mandatorySearchHint: true, isRetryTurn: true });
     }
   }
@@ -2423,7 +2463,12 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
 
   // If the model called dismiss but also produced output (e.g. sticker),
   // prefer the output over silence.
-  if (dismissed && sentMessages.length === 0 && !stickerFileId) {
+  if (
+    dismissed &&
+    sentMessages.length === 0 &&
+    !stickerFileId &&
+    !(voice?.mode === "repeat" && opts.voiceRequest?.repeatAllowed)
+  ) {
     return rawTextProp
       ? { action: "dismiss" as const, rawText: rawTextProp, metrics, toolCallNames }
       : { action: "dismiss" as const, metrics, toolCallNames };
@@ -2434,9 +2479,14 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
       action: "send" as const,
       messages: sentMessages,
       stickerFileId,
+      ...(voice ? { voice } : {}),
       metrics,
       toolCallNames,
     };
+  }
+
+  if (voice?.mode === "repeat" && opts.voiceRequest?.repeatAllowed) {
+    return { action: "send", messages: [], stickerFileId, voice, metrics, toolCallNames };
   }
 
   // Sticker-only: model called sendSticker but not send_message

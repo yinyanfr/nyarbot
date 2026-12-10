@@ -1,5 +1,9 @@
 # 架构
 
+## 可选语音交付（1.2.0）
+
+`src/libs/voice.ts` 通过私有 AivisSpeech Engine 合成日语，独立受限 FFmpeg 9.1 将内存 PCM WAV 转成 Ogg/Opus。稳定 `send_voice` 仅登记意图；正常文字交付后才附语音，只有当前明确学舌可以纯语音。被动、问候和主动路径共享冷却／取消；主动合成后再次检查候选新鲜度，仅发送成功才记录台词。失败保留文字，不调用 CodeAct、不打开沙盒网络。详见[语音指南](voice.zh-CN.md)。
+
 nyarbot 是一个用 TypeScript (ESM) 编写的 Telegram 机器人，拥有单个目标群 runtime、独立管理员私聊路径和可配置猫娘人设。
 
 ## 单群 Runtime

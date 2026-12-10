@@ -1,10 +1,12 @@
 # nyarbot
 
+Optional Japanese voice messages: self-hosted AivisSpeech / Kohaku, four styles, supplementary greetings and translated repeat-after-me requests. See the [setup guide (Chinese)](docs/voice.zh-CN.md).
+
 > [中文 README](README.md)
 
 A tsundere high-school catgirl AI that lives inside your Telegram group chat.
 
-[![Release](https://img.shields.io/badge/release-1.1.1-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.2.0-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.md#prerequisites)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -245,7 +247,7 @@ Husky + lint-staged automatically run Prettier and ESLint on staged `.ts` files.
 
 ## Release Notes
 
-- Release version: [`1.1.1`](CHANGELOG.md). Deployment of 1.1.0 was held after its image scan; 1.1.1 removes the system dependencies behind three Critical findings. The operator accepted the documented residual risk and authorized deployment after CI; see the Release and PR #23 for the final outcome.
+- Release version: [`1.2.0`](CHANGELOG.md): optional Japanese voice, FFmpeg 9.1 for both voice and CodeAct, unchanged SQLite v7. See the [release/rollback runbook](docs/release-1.2.0.zh-CN.md). Final CI, image scans and deployment evidence belong in the corresponding Release/PR; earlier risk acceptance does not automatically cover new images.
 - Highlights: SQLite v7 events/concepts and approved long-term rules; on-demand Telegram attachments in offline CodeAct, limited to 20 MiB per file, three files and 40 MiB per turn. PDF/Office/EPUB libraries, archive tools and FFmpeg are preinstalled; no eager attachment parsing, OCR or speech transcription.
 - Upgrade the bot, host broker and worker image together. Shared Telegram Bot API and Ollama services need no restart. [Deployment and security boundaries (Chinese)](docs/long-memory-codeact.zh-CN.md) · [CodeAct course (Chinese)](https://yinyanfr.github.io/nyarbot/codeact/)
 

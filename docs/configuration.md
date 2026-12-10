@@ -1,5 +1,11 @@
 # Configuration
 
+## Optional Japanese voice (1.2.0)
+
+Leave `AIVISSPEECH_URL` empty to disable voice (default). On Mac use the GUI API at `http://127.0.0.1:10101` and optionally set `VOICE_FFMPEG_PATH=/opt/homebrew/bin/ffmpeg` (default: `ffmpeg`). Docker appends `compose.voice.yaml` after existing overlays. See the [voice guide](voice.zh-CN.md) for fixed Kohaku styles, installation, attribution and limits, and the [release/rollback runbook](release-1.2.0.zh-CN.md).
+
+Stable `send_voice` only registers an intent. Normal speech still requires `send_message`; only a current explicit repeat-after-me request may use voice alone.
+
 ## Environment Variables
 
 All configuration is via `.env` (gitignored). Template at `.env.example`.

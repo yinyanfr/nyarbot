@@ -7,6 +7,8 @@ import { MAX_BUFFER_TEXT } from "./constants.js";
 import { formatForTelegramHtml } from "../libs/format-telegram.js";
 import { groupRuntime } from "../libs/group-runtime.js";
 import { telegramSignal } from "../libs/abort.js";
+import { InputFile } from "grammy";
+import { greetingVoice, voiceService, type VoiceIntent } from "../libs/voice.js";
 
 function isReplyTargetMissingError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
@@ -28,6 +30,7 @@ export interface ReplyAndTrackDependencies {
   recordBotMessages: typeof groupRuntime.recordBotMessages;
   touchBotActivity: typeof touchBotActivity;
   formatForTelegramHtml: typeof formatForTelegramHtml;
+  scheduleGreetingVoice?: (ctx: BotContext, text: string, intent: VoiceIntent) => void;
 }
 
 export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
@@ -54,6 +57,10 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
           logger.warn({ err }, "replyAndTrack: runtime bot event persist failed");
         });
       dependencies.touchBotActivity();
+      if (kind === "command_nighty" || kind === "morning_greeting") {
+        const intent = greetingVoice([kind === "command_nighty" ? "晚安" : "早安"]);
+        if (intent) dependencies.scheduleGreetingVoice?.(ctx, text, intent);
+      }
     };
 
     if (formatMarkdown) {
@@ -121,4 +128,29 @@ export const replyAndTrack = createReplyAndTrack({
   recordBotMessages: groupRuntime.recordBotMessages.bind(groupRuntime),
   touchBotActivity,
   formatForTelegramHtml,
+  scheduleGreetingVoice: (ctx, text, intent) => {
+    if (!config.aivisSpeechUrl || ctx.chatId?.toString() !== config.tgGroupId) return;
+    groupRuntime.scheduleCommandTurn({
+      label: `greeting-voice:${ctx.msgId ?? "unknown"}`,
+      async execute(signal) {
+        const marker = await voiceService.dispatch({
+          intent,
+          messages: [text],
+          signal,
+          send: async ({ data, duration }, voiceSignal) => {
+            await ctx.api.sendVoice(
+              ctx.chatId!,
+              new InputFile(data, "voice.ogg"),
+              { duration },
+              telegramSignal(voiceSignal),
+            );
+          },
+        });
+        if (!marker) return;
+        pushMessage(config.tgGroupId, "bot", config.botUsername, marker);
+        await groupRuntime.recordBotMessages({ messages: [marker] });
+        touchBotActivity();
+      },
+    });
+  },
 });

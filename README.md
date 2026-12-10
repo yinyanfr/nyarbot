@@ -4,7 +4,7 @@
 
 一只住在 Telegram 群聊里的傲娇高中生猫娘 AI。
 
-[![Release](https://img.shields.io/badge/release-1.1.1-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.2.0-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.zh-CN.md#前置条件)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -43,6 +43,7 @@
 - 🖼️ **媒体理解（按需）**：图片、GIF、视频封面、贴纸、文件缩略图可按需解析
 - 🎬 **视频链接理解**：YouTube 直接理解声音与画面；Bilibili 支持 BV/AV/短链接并读取字幕，无字幕时仅使用元数据
 - 🌅 **早安问候**：`/nighty` 后 8 小时以上，下次发言会收到个性化早安
+- 🎙️ **可选日语语音**：AivisSpeech コハク四种风格，偶尔卖萌、早晚安附带语音；学舌先译日语，可只发语音。[配置说明](docs/voice.zh-CN.md)
 - 💔 **告白回应**：`/love` 或告白文本触发记忆驱动的好感度评分与傲娇回应
 - ⚡ **被电反应**：`/shock` 支持强度与附带文本，模拟不同程度的炸毛反应
 - 🎲 **掷骰子**：`/roll` 默认投 `1d20`，也支持 `NdM`；程序先立即报结果，再由 AI 接一句反应
@@ -259,7 +260,7 @@ English docs:
 
 ## Release Notes
 
-- 本轮发布版本：[`1.1.1`](CHANGELOG.md)；1.1.0 部署曾因镜像告警暂停，1.1.1 已移除三个 Critical 对应的系统依赖。管理员已接受记录在案的剩余风险并授权 CI 通过后部署，最终结果见 Release 与 PR #23。
+- 本轮发布版本：[`1.2.0`](CHANGELOG.md)：新增可选日语语音，语音编码器与 CodeAct 升级 FFmpeg 9.1；SQLite 仍为 v7。[发布与回滚](docs/release-1.2.0.zh-CN.md)。最终 CI、镜像扫描与部署状态见对应 Release／PR，旧版本风险接受不自动覆盖新镜像。
 - 最近更新重点：SQLite v7 事件／概念与长期规则记忆；CodeAct 按需读取 Telegram 附件，单文件最多 20 MiB、每轮最多 3 个且合计 40 MiB；预装 PDF／Office／EPUB、压缩包和 FFmpeg 工具，沙盒仍禁网，不自动读取全部附件，不提供 OCR 或语音转写。
 - 升级须同时更新机器人、宿主 broker 和 worker 镜像；无需重启共享 Telegram Bot API 或 Ollama。[部署与安全边界](docs/long-memory-codeact.zh-CN.md) · [教学：CodeAct 与附件读取](https://yinyanfr.github.io/nyarbot/codeact/)
 

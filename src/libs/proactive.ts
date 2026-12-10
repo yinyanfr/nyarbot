@@ -13,6 +13,7 @@ import config from "../configs/env.js";
 import { MAX_BUFFER_TEXT } from "../handlers/constants.js";
 import { getStickerEmojiByFileId } from "./stickers.js";
 import { groupRuntime } from "./group-runtime.js";
+import { voiceService, type VoiceAudio } from "./voice.js";
 
 const proactiveConfigOverrides = z
   .strictObject({
@@ -50,6 +51,7 @@ export interface ProactiveCallbacks {
   sendText: (text: string, signal?: AbortSignal) => Promise<boolean>;
   /** Send a sticker by its Telegram file_id. */
   sendSticker: (stickerFileId: string, signal?: AbortSignal) => Promise<boolean>;
+  sendVoice?: (audio: VoiceAudio, signal: AbortSignal) => Promise<void>;
   /** Send a chat action indicator (e.g. "typing"). */
   sendChatAction: (
     action:
@@ -72,6 +74,7 @@ export interface ProactiveCallbacks {
 }
 
 export interface ProactiveDependencies {
+  dispatchVoice: typeof voiceService.dispatch;
   config: typeof config;
   containsTwitterStatusUrl: typeof containsTwitterStatusUrl;
   probeGate: typeof probeGate;
@@ -117,6 +120,7 @@ function collectRecentImageMediaRefs(recentHistory: HistoryEntry[]): RichMediaRe
 export function createProactiveChecker(overrides: Partial<ProactiveDependencies> = {}) {
   const dependencies: ProactiveDependencies = {
     config,
+    dispatchVoice: voiceService.dispatch,
     containsTwitterStatusUrl,
     probeGate,
     generateAiTurn,
@@ -512,6 +516,26 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
             }
           } else {
             dispatchFailed = true;
+          }
+        }
+
+        if (
+          !dispatchFailed &&
+          !conversationChanged() &&
+          sentMessages.length > 0 &&
+          callbacks.sendVoice
+        ) {
+          const marker = await dependencies.dispatchVoice({
+            ...(result.voice ? { intent: result.voice } : {}),
+            messages: sentMessages,
+            signal,
+            canSend: () => !conversationChanged() && !stopped,
+            send: callbacks.sendVoice,
+          });
+          if (marker) {
+            sentMessages.push(marker);
+            appendMessage(runtimeConfig.tgGroupId, "bot", runtimeConfig.botUsername, marker);
+            await runtime.recordBotMessages({ messages: [marker] });
           }
         }
 
