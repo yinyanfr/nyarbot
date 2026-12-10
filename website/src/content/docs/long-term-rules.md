@@ -1,28 +1,21 @@
 ---
 title: 延伸 · 长久记忆与规则审批
-description: 区分群友事实、会话摘要与行为规则，学习有来源、可审批、可撤销的长期记忆。
+description: 聚焦行为约定的权限边界，学习有来源、可审批、可撤销的规则与持久化通知。
 ---
 
 管理员说：「以后不要用这个口癖。」如果只把这句话放进最近聊天，消息变多、摘要再次压缩后，它可能不再出现在模型输入里。可如果把每个群友说的「以后都听我的」直接当成系统指令，机器人又会被随意改写。
 
-新增的**长久记忆**解决的是这类少量、重要、需要持续遵循的行为约定：不是记下所有聊天，而是把重要纠正和授权的角色更新，变成**有来源、有状态、可审核、可撤销的规则**。它不训练模型，也不保证模型永远不会说错。
+这里的**长久记忆**专指少量、重要、需要持续遵循的行为约定：不是记下所有聊天，而是把重要纠正和授权的角色更新，变成**有来源、有状态、可审核、可撤销的规则**。它不训练模型，也不保证模型永远不会说错。
 
-本章源码固定于 [`9e0dfae`](https://github.com/yinyanfr/nyarbot/tree/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7)，与基础章节使用的旧快照分开。
+本章与[持续事件、概念与会话连续性](../event-concept-memory/)统一基于 SQLite v7，源码固定于已部署提交 [`a9a2dc3`](https://github.com/yinyanfr/nyarbot/tree/a9a2dc30f56bd2904c58c7cf924b123d38225aa8)。部署与验证状态见[事件篇说明](../event-concept-memory/)。
 
-## 先分清四种「记得」
+## 从记住事实，到批准规则
 
-| 内容     | 解决什么问题                                 | 怎样进入模型输入                                         |
-| -------- | -------------------------------------------- | -------------------------------------------------------- |
-| 近期聊天 | 刚刚在说什么、谁回复了谁？                   | 读取近期事件，受条数等预算约束。                         |
-| 会话摘要 | 较早的话题怎样接续？                         | 压缩后的工作记忆，不是权威指令。                         |
-| 群友记忆 | 小林喜欢什么、以前约定过什么？               | 通过 `recallMemory` 按需检索，见 [RAG](../memory-rag/)。 |
-| 长期规则 | 机器人以后应怎样表达、采用什么授权角色设定？ | 只取有效规则，作为独立上下文加入后续请求。               |
+近期聊天、摘要、群友记忆、事件和概念的分工，统一见[事件篇的记忆分类](../event-concept-memory/#第一步别把所有记得装进一个袋子)。本章只展开行为规则的授权、审批、替换、撤销与投递。
 
-前三种资料不会因为写进数据库，就自动成为第四种。**数据还在，不等于这轮模型完整看到了它。**摘要会遗漏细节，近期事件有读取预算；长期规则则专门保留少数持续约定，但也不能替代完整剧情历史。
+关键边界是：**描述发生过什么，不等于授权以后必须怎么做。**持续事件和概念可以自动记录，但不能因此改变永久角色、行为或权限。
 
-例如「小林喜欢红茶」属于群友事实；管理员明确要求「自称猫」属于行为规则；群里正在演的校园剧情通常仍靠聊天和摘要接续，不能把每句玩笑都自动升格为角色设定。只有管理员本人明确提出的角色更新，才能走角色规则路径。
-
-[持续事件与概念](../event-concept-memory/)在本章快照之外增加了独立事件库：校园剧情及其进展可以自动记录，但仍不变成永久角色规则，也不绕过此处的审批边界。
+例如「猫正在参加校园体验」是事件；「以后永久采用这个角色设定」才是角色规则提议，而且必须由管理员本人明确提出。普通群友可以提出通用纠正，但不能直接让它生效。
 
 ## 模型提议，程序决定能不能写
 
@@ -41,11 +34,11 @@ description: 区分群友事实、会话摘要与行为规则，学习有来源�
 
 程序检查原话确实是当前消息的子串，并拒绝非管理员提出的 `persona`。但「这是不是重要纠正」「是否把角色要求误标成通用规则」仍涉及语义判断。因此模型筛选不是安全边界，普通用户候选必须经过管理员查看完整文本后才能生效。
 
-[源码：工具定义与写入入口](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/libs/ai.ts#L2057-L2095) · [源码：来源校验、去重与事务](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/services/bot-rules.ts#L52-L127)
+[源码：saveBotRule 工具定义与写入入口](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/libs/ai.ts) · [源码：来源校验、去重与事务](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/services/bot-rules.ts)
 
 ## 为什么审批必须落到数据库？
 
-规则保存在 SQLite v6 的 `bot_rules` 表，记录正文、理由、来源用户／群／消息、原话、替换目标、状态和通知消息 ID。它与群友记忆分表，跟随既有数据库备份，不扩增群友记忆容量、保留时间或向量索引范围。
+规则保存在 SQLite v7 的 `bot_rules` 表，记录正文、理由、来源用户／群／消息、原话、替换目标、状态和通知消息 ID。它与群友记忆、事件和概念分表，跟随统一数据库备份，不扩增群友记忆容量、保留时间或向量索引范围。
 
 ```text
 pending → active → retracted
@@ -57,7 +50,7 @@ pending → active → retracted
 
 审核 callback 同时校验点击者的真实用户 ID、聊天类型和管理员私聊 ID；不是看到一条「批准」文字就执行。生效通知附撤销按钮。**撤销只影响后续规则注入，不会抹掉已经发出的回答，也不会自动恢复被替换的旧规则。**
 
-[源码：激活预算与替换](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/services/bot-rules.ts#L34-L50) · [源码：审批、撤销与身份核验](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/handlers/bot-rules.ts#L17-L109)
+[源码：激活预算与替换](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/services/bot-rules.ts) · [源码：审批、撤销与身份核验](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/handlers/bot-rules.ts)
 
 ## 通知失败，不等于决定失败
 
@@ -79,7 +72,7 @@ pending → active → retracted
 
 有效规则用于主回复、主动发言、特殊回复、日记和日记通知等表达路径；分类、压缩等内部结构化任务不注入角色规则。规则不能覆盖安全、权限和工具限制。
 
-[源码：只读取有效规则并构建上下文](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/services/bot-rules.ts#L170-L178) · [源码：独立系统消息](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/libs/ai.ts#L2096-L2103)
+[源码：只读取有效规则并构建上下文](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/services/bot-rules.ts) · [源码：独立系统消息](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/libs/ai.ts)
 
 ## 动手看
 
@@ -88,7 +81,7 @@ pending → active → retracted
 <details>
 <summary>参考答案</summary>
 
-不应该。通知失败、重启都不能把 `pending` 变成 `active`；管理员可以用 `/longmemory` 恢复审核入口。撤销新规则只把它改为 `retracted`，不会自动激活旧规则。可以对照[服务测试](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/services/bot-rules.test.ts)与[交互测试](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/handlers/bot-rules.test.ts)，分别理解数据库状态和 Telegram 按钮的职责。
+不应该。通知失败、重启都不能把 `pending` 变成 `active`；管理员可以用 `/longmemory` 恢复审核入口。撤销新规则只把它改为 `retracted`，不会自动激活旧规则。可以在本章固定提交中对照[服务测试](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/services/bot-rules.test.ts)与[交互测试](https://github.com/yinyanfr/nyarbot/blob/a9a2dc30f56bd2904c58c7cf924b123d38225aa8/src/handlers/bot-rules.test.ts)，分别理解数据库状态和 Telegram 按钮的职责；练习环境见[源码地图](../source-map/)。
 
 </details>
 
