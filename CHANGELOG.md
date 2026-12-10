@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-10
+
+### Security
+
+- **Offline media dependency reduction**: build FFmpeg/ffprobe 7.1.6 from a SHA-256-pinned upstream archive whose PGP signature was verified. Disable networking, devices and external-library autodetection; retain local-file processing, H.264 via libx264, Opus via libopus and zlib. No desktop, streaming/TLS or system XML dependency chain is installed.
+- **Remove three Critical findings**: omit Debian libxml2, libmbedcrypto16 and librist4 instead of suppressing their findings. The amd64 candidate scan reports 0 Critical, 78 High, 124 Medium, 101 Low and 20 Unknown; remaining High findings have no listed fixed version. Trivy does not independently inventory the copied Node binary or source-built FFmpeg, so these counts are not a full vulnerability guarantee.
+- **Acceptance**: non-destructive real-gVisor checks pass for attachment transfer, EPUB, H.264/Opus encode/probe, absent vulnerable system dependencies, disabled network protocols, read-only root and missing credentials/installers. Tests can select an immutable candidate with `CODEACT_TEST_IMAGE` without retagging production. Shared-host PID/OOM pressure tests were not run.
+- **Release status**: 1.1.0 was tagged and merged, but production deployment and its draft Release were held after the scan. This follow-up does not move that tag; deployment remains paused pending acceptance of residual risk.
+
 ## [1.1.0] — 2026-12-10
 
 ### Release highlights

@@ -1,9 +1,32 @@
+# syntax=docker/dockerfile:1
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
-       python3 libstdc++6 file jq unzip 7zip ffmpeg \
+       python3 libstdc++6 file jq unzip 7zip libx264-164 libopus0 \
     && rm -rf /var/lib/apt/lists/*
+
+# Local-file media tools only: do not pull Debian FFmpeg's networking, XML,
+# desktop and device dependency graph into a worker that cannot use them.
+FROM base AS media
+RUN apt-get update && apt-get install -y --no-install-recommends \
+       build-essential pkg-config nasm xz-utils libx264-dev libopus-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+# Upstream PGP signature verified against FCF986EA15E6E293A5644F10B4322F04D67658D8.
+ADD --checksum=sha256:d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f \
+    https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz /tmp/ffmpeg.tar.xz
+RUN mkdir /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
+    && cd /tmp/ffmpeg \
+    && ./configure --prefix=/opt/ffmpeg --disable-autodetect --disable-network \
+       --disable-devices --disable-ffplay --disable-doc --disable-debug \
+       --disable-shared --enable-static --enable-gpl --enable-libx264 \
+       --enable-libopus --enable-zlib \
+    && make -j2 ffmpeg ffprobe \
+    && install -Dm755 ffmpeg /opt/ffmpeg/bin/ffmpeg \
+    && install -Dm755 ffprobe /opt/ffmpeg/bin/ffprobe \
+    && install -Dm644 COPYING.GPLv2 /opt/ffmpeg/share/COPYING.GPLv2 \
+    && install -Dm644 LICENSE.md /opt/ffmpeg/share/LICENSE.md \
+    && /opt/ffmpeg/bin/ffmpeg -version > /opt/ffmpeg/share/build-version.txt
 
 FROM base AS python
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ca-certificates \
@@ -20,6 +43,8 @@ RUN python3 -m venv /opt/python \
 # Copy runtimes only: no npm, npx, corepack, Yarn or Python package installers.
 FROM base
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=media /opt/ffmpeg/bin/ /usr/local/bin/
+COPY --from=media /opt/ffmpeg/share/ /usr/share/doc/nyarbot-ffmpeg/
 COPY --from=python /opt/python /opt/python
 COPY --chmod=755 safe-extract.py /usr/local/bin/safe-extract
 COPY --chmod=755 read-epub.py /usr/local/bin/read-epub

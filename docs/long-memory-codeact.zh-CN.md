@@ -2,6 +2,9 @@
 
 ## 1.1.0 升级说明
 
+1.1.0 已打标签但因镜像安全告警暂缓部署，Release 保持草稿。
+1.1.1 候选改用仅处理本地文件的 FFmpeg 构建；下面的配套升级流程仍适用，不能沿用被拦下的旧候选镜像。
+
 本版本保持 SQLite v7，不新增数据库迁移；下文 v6 指长期规则最初引入的版本，不是当前数据库版本。
 发布必须配套更新机器人、宿主 broker 编译产物与 `sandbox/Dockerfile` 构建的 worker 镜像。
 旧 broker 不认识附件导入协议，旧 worker 没有文件解析依赖，不能只更新机器人。
@@ -61,6 +64,10 @@ npm run build
 以及 PDF（pypdf）、Office（python-docx/openpyxl/python-pptx）、图片（Pillow）、
 HTML/XML（Beautiful Soup/defusedxml）、EPUB（EbookLib）处理依赖。
 命令行提供 `file`、`jq`、`unzip`、`7z`、`ffmpeg/ffprobe`、`safe-extract` 和 `read-epub`。
+1.1.1 的 FFmpeg 7.1.6 从上游源码构建，关闭联网、设备与外部库自动发现，
+仅显式启用 libx264、libopus 和 zlib；保留本地 H.264／Opus 等处理，不承诺 Debian 完整构建的所有外部编解码器、设备或 XML 播放列表功能。
+源码归档 SHA-256 固定在 Dockerfile；其上游 PGP 签名已按官方指纹
+`FCF986EA15E6E293A5644F10B4322F04D67658D8` 验证。许可证与构建参数保存在 `/usr/share/doc/nyarbot-ffmpeg/`。
 `read-epub FILE` 输出书名、作者、语言和按阅读顺序排列的章节正文，最多 2 万字符，
 完整 JSON（含换行）同时限制为 23,000 UTF-8 字节；超限优先保留元数据和较早章节，并标记 `truncated`；
 更细的章节选择可通过 Python `ebooklib` 完成。不提供 OCR 或语音转写。
@@ -142,7 +149,25 @@ SQLite 随发行版安全更新维护，验收要求版本不低于 3.42.0（修
   客户端和代理测试 15 项通过；两项真实 gVisor 测试默认跳过，
   新基础系统发布前仍需在专用 Linux 环境执行下面的真实隔离验收。
 
-### 真实隔离验收（仅在专用 Linux 测试环境）
+### 1.1.1 候选扫描与非破坏性验收（2026-12-10，未部署）
+
+- `linux/amd64`，候选镜像 ID：`sha256:be3cb7f958eaff467b8c37998e7565319bd5746434b91fe9e6dea9f7866e6840`。
+- Trivy 0.77.0 漏洞扫描：Critical 0、High 78、Medium 124、Low 101、Unknown 20；High 为 24 个不同 CVE，未列出修复版本。
+  被拦下的 1.1.0 镜像为 Critical 3、High 97；三项 Critical 对应的系统 libxml2／libmbedcrypto16／librist4 已移除，不是忽略规则。
+- Python 的 lxml 仍保留并使用自身 wheel 中的 libxml2；真实验收检查其版本不低于已修复该项 CVE 的 2.11.0，不应把「移除系统 libxml2」解释为完全没有 XML 解析器。
+- 扫描仅独立识别 Debian 和 Python 包；复制的 Node 二进制及源码构建的 FFmpeg 没有独立扫描条目，必须按固定源码版本继续维护，不能宣称全镜像零漏洞。
+- 非破坏性真实 gVisor 验收通过：二进制导入、EPUB、H.264／Opus 转码及探测、网络协议缺失、断网、只读根目录、无密钥与安装器；未运行共享宿主上的 PID／OOM 压力测试。
+
+非破坏性的候选镜像检查可在 Linux 宿主独立运行，不更改生产 worker 标签：
+
+```bash
+CODEACT_INTEGRATION=1 CODEACT_TEST_IMAGE=sha256:候选镜像ID \
+  node --test --test-name-pattern='^real gVisor sandbox:' dist/services/codeact-broker.test.js
+```
+
+这仅创建测试 worker，不启动 broker 服务；仍需预先编译。不要在共享生产环境执行下面会包含 PID 压力的完整命令。
+
+### 完整真实隔离验收（仅在专用 Linux 测试环境）
 
 ```bash
 npm run build
