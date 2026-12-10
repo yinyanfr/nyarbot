@@ -1,0 +1,13 @@
+# Optional: only a narrowly-scoped control socket is shared with the bot.
+# The host broker creates isolated workers; no Docker socket is exposed to the bot.
+services:
+  nyarbot:
+    environment:
+      CODEACT_SOCKET_PATH: /run/nyarbot-codeact/broker.sock
+    volumes:
+      - type: bind
+        source: /run/nyarbot-codeact
+        target: /run/nyarbot-codeact
+        read_only: true
+        bind:
+          create_host_path: false

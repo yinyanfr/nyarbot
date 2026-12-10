@@ -6,6 +6,7 @@ import {
   deleteUserMemory,
   recallUserMemories,
   saveUserMemory,
+  MemoryBudgetExceededError,
 } from "./user-memory.js";
 import { memoryKeywords, sanitizeUserMemory } from "../libs/user-memory.js";
 
@@ -218,6 +219,37 @@ test("compaction gradually washes out unknown legacy and stale low importance me
       (await recallUserMemories("alice", { mode: "recent", limit: 10 }, currentTime + 100)).length,
       10,
     );
+  });
+});
+
+test("budget rejection is typed and rolls back revisions and compaction", async () => {
+  await fixture(async () => {
+    for (let i = 0; i < 60; i++)
+      await saveUserMemory(
+        "alice",
+        { content: `重要事实${i}`, importance: 5 },
+        [],
+        currentTime + i,
+      );
+    const db = getDatabase();
+    const before = db.prepare("SELECT * FROM user_memory_records ORDER BY id").all();
+    const previous = before[0] as { id: string };
+    for (const revision of [false, true]) {
+      await assert.rejects(
+        saveUserMemory(
+          "alice",
+          {
+            content: "低优先级新事实",
+            importance: 1,
+            ...(revision ? { supersedesId: previous.id } : {}),
+          },
+          [],
+          currentTime + 100,
+        ),
+        MemoryBudgetExceededError,
+      );
+      assert.deepEqual(db.prepare("SELECT * FROM user_memory_records ORDER BY id").all(), before);
+    }
   });
 });
 

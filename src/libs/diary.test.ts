@@ -16,8 +16,15 @@ Object.assign(process.env, {
   DATABASE_BACKUP_PASSPHRASE: "correct horse battery staple",
 });
 
-const { createDiaryService } = await import("./diary.js");
+const { createDiaryService, channelPublicationLink } = await import("./diary.js");
 const githubPush = { owner: "owner", repo: "repo", path: "diary", commitSha: "commit" };
+
+test("channel message links support public/private channels and never invent historical IDs", () => {
+  assert.equal(channelPublicationLink('{"messageId":42}', "@diary"), "https://t.me/diary/42");
+  assert.equal(channelPublicationLink('{"messageId":42}', "-10012345"), "https://t.me/c/12345/42");
+  for (const detail of ["sent", "legacy", "{broken", '{"messageId":-1}', '{"messageId":"42"}'])
+    assert.equal(channelPublicationLink(detail, "-10012345"), null);
+});
 
 const observation: DiaryObservationV2 = {
   schemaVersion: 2,
@@ -36,6 +43,7 @@ function diaryFixture(overrides: Partial<DiaryDependencies> = {}) {
   const notificationDates: string[] = [];
   const publications = new Map<string, string>();
   const dependencies: Partial<DiaryDependencies> = {
+    buildBotRulesContext: () => "",
     config: {
       githubRepo: "owner/repo",
       githubToken: "test-token",
@@ -118,6 +126,45 @@ test("manual retry bypasses terminal failures and publishes with scheduled callb
   assert.equal(f.generated.length, 1);
   assert.deepEqual(sent, ["channel", "github", "group"]);
   assert.deepEqual(f.notificationDates, ["2026-08-11"]);
+});
+
+test("new diary notifications link to the persisted channel message without waiting for Pages", async () => {
+  let generated: string | null = null;
+  const publications = new Map<string, string>();
+  const notices: string[] = [];
+  const f = diaryFixture({
+    config: {
+      githubRepo: "owner/repo",
+      githubToken: "token",
+      tgDiaryChannelId: "-10012345",
+      appTimezone: "Asia/Shanghai",
+    } as DiaryDependencies["config"],
+    getGeneratedDiary: async () => generated,
+    writeGeneratedDiary: async (_date, text) => {
+      generated = text;
+    },
+    getDiaryPublication: async (_date, key) => publications.get(key) ?? null,
+    markDiaryPublication: async (_date, key, detail) => {
+      publications.set(key, detail);
+    },
+    waitForGithubPagesPublish: async () => assert.fail("must not wait for Pages"),
+  });
+  let channelSends = 0;
+  f.service.initDiaryCallbacks({
+    sendText: async (text) => {
+      notices.push(text);
+    },
+    sendChannelText: async () => {
+      channelSends++;
+      return 42;
+    },
+    sendChannelPhoto: async () => assert.fail("no photo"),
+  });
+  assert.equal(await f.service.retryAndPublishDiary("2026-08-11"), "published");
+  assert.match(notices[0]!, /https:\/\/t.me\/c\/12345\/42/);
+  assert.equal(publications.get("channel"), '{"messageId":42}');
+  assert.equal(await f.service.retryAndPublishDiary("2026-08-11"), "already_generated");
+  assert.equal(channelSends, 1);
 });
 
 test("manual retry refuses invalid dates, existing diaries, and unavailable service", async () => {
@@ -206,7 +253,7 @@ test("manual retry resumes a saved diary after GitHub fails without republishing
   assert.equal(notices.length, 1);
 });
 
-test("a Pages failure does not block the group notice, and recovery does not push or notify twice", async () => {
+test("Pages is never checked and old channel records do not invent a link", async () => {
   const stage = new Map([["github", JSON.stringify(githubPush)]]);
   let delivered = false;
   let checks = 0;
@@ -237,10 +284,11 @@ test("a Pages failure does not block the group notice, and recovery does not pus
     sendChannelText: async () => assert.fail("channel already published"),
     sendChannelPhoto: async () => assert.fail("channel already published"),
   });
-  assert.equal(await f.service.retryAndPublishDiary("2026-08-11"), "publish_incomplete");
-  assert.equal(notices, 1);
   assert.equal(await f.service.retryAndPublishDiary("2026-08-11"), "published");
-  assert.equal(stage.get("github_pages"), "ready");
+  assert.equal(notices, 1);
+  assert.equal(await f.service.retryAndPublishDiary("2026-08-11"), "already_generated");
+  assert.equal(stage.get("github_pages"), undefined);
+  assert.equal(checks, 0);
   assert.equal(notices, 1);
 });
 

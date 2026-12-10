@@ -62,6 +62,13 @@ const MEMORY_TARGET_COUNT = 48;
 const MEMORY_TEXT_TRIGGER = 16_000;
 const MEMORY_TEXT_TARGET = 12_000;
 
+export class MemoryBudgetExceededError extends Error {
+  constructor() {
+    super("Memory budget reserved for more important records");
+    this.name = "MemoryBudgetExceededError";
+  }
+}
+
 /** Synchronous transaction: no background model can overwrite concurrent new facts. */
 export function compactUserMemories(uid: string, currentTime = Date.now()): number {
   const db = getDatabase();
@@ -173,7 +180,7 @@ export async function saveUserMemory(
     const saved = db.prepare("SELECT * FROM user_memory_records WHERE id = ?").get(id) as
       | MemoryRow
       | undefined;
-    if (!saved) throw new Error("Memory budget reserved for more important records");
+    if (!saved) throw new MemoryBudgetExceededError();
     return decode(saved);
   })();
 }
