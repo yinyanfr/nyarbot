@@ -332,6 +332,47 @@ function migrate(db: SqliteDatabase): void {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value;
       `);
     }
+    if (currentVersion < 7) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS knowledge_state (
+          id INTEGER PRIMARY KEY CHECK(id = 1),
+          generation INTEGER NOT NULL,
+          source_floor_ts INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS knowledge_records (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK(kind IN ('event', 'concept')),
+          status TEXT NOT NULL CHECK(status IN ('active', 'resolved', 'ended', 'cancelled', 'retracted')),
+          version INTEGER NOT NULL CHECK(version > 0),
+          updated_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          document_json TEXT NOT NULL CHECK(length(document_json) <= 24000),
+          search_text TEXT NOT NULL CHECK(length(search_text) <= 6000)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS idx_knowledge_kind_status ON knowledge_records(kind, status, updated_at);
+        CREATE TABLE IF NOT EXISTS knowledge_revisions (
+          record_id TEXT NOT NULL REFERENCES knowledge_records(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          recorded_at INTEGER NOT NULL,
+          document_json TEXT NOT NULL CHECK(length(document_json) <= 24000),
+          PRIMARY KEY(record_id, version)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS knowledge_embeddings (
+          record_id TEXT PRIMARY KEY REFERENCES knowledge_records(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          model_key TEXT NOT NULL,
+          vector BLOB NOT NULL CHECK(length(vector) BETWEEN 4 AND 16384 AND length(vector) % 4 = 0)
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS invalidate_knowledge_embedding
+        AFTER UPDATE ON knowledge_records
+        BEGIN
+          DELETE FROM knowledge_embeddings WHERE record_id = NEW.id;
+        END;
+        INSERT OR IGNORE INTO knowledge_state VALUES (1, 0, ${Date.now()});
+        INSERT INTO schema_metadata (key, value) VALUES ('schema_version', '7')
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+      `);
+    }
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   })();
 }

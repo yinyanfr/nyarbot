@@ -366,6 +366,9 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
         // Use the current conversation context for the proactive response
         let result;
         try {
+          const runtimeContext = await runtime.loadContext();
+          if (stopped || signal.aborted || runtime.getActivityRevision() !== activityRevision)
+            return;
           const recentImageMediaRefs = collectRecentImageMediaRefs(candidateHistory);
           result = await runAiTurn({
             userContext: { uid: "proactive", nickname: "", memories: [] },
@@ -373,7 +376,8 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
               recentImageMediaRefs.length > 0
                 ? `（主动性回复：只能回应下方候选消息，其他历史仅用于理解前因。候选中包含图片；若要围绕图片发言，必须先理解图片内容。）\n${formattedCandidates}`
                 : `（主动性回复：只能回应下方候选消息，其他历史仅用于理解前因。）\n${formattedCandidates}`,
-            recentConversation: formattedHistory,
+            recentConversation: runtimeContext.recentEventsText || formattedHistory,
+            ...(runtimeContext.summary ? { conversationSummary: runtimeContext.summary } : {}),
             recentMembers,
             tier: "simple", // proactive messages should always be short
             needsSearch: false,

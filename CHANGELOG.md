@@ -12,6 +12,7 @@
 
 ### Added
 
+- **Ongoing events and scoped concepts (SQLite v7)**: track subjects, participants, progress, outcomes, definitions, aliases, and direct-message evidence separately from user memories and approved rules. Stable `searchEvents`, `searchConcepts`, and `rememberKnowledge` tools provide bounded retrieval and writes; compaction can propose up to six knowledge updates without an extra per-message extraction call. Structured knowledge uses an isolated hybrid index with keyword fallback.
 - **Unified SQLite persistence and encrypted backups** (`src/services/database.ts`, `src/services/persistence.ts`, `src/libs/database-backup.ts`, `tools/firestore-to-sqlite`): production persistence now uses `data/nyarbot.sqlite`; a one-shot maintenance tool migrates Firestore and the legacy wordcloud database, and daily encrypted SQLite backups are sent to the Telegram admin.
 - **Local AI routing and advisor hints** (`src/handlers/index.ts`, `src/libs/ai.ts`, `src/libs/system-prompt.ts`, `src/libs/proactive.ts`): short casual chats, technical/math prompts, detailed requests, and current-fact queries can now be fast-pathed locally before falling back to full classification.
 - **`/stroke` command** (`src/handlers/index.ts`, docs): added a dedicated petting reaction flow parallel to `/shock`.
@@ -24,6 +25,7 @@
 
 ### Changed
 
+- **Conversation continuity**: full proactive and passive turns share persisted summaries and recent events; the proactive probe still considers only current candidates. A bounded active-event directory supplies background, with details retrieved on demand. Events do not expire from silence, and `/reset` preserves events and concepts while invalidating pending writes. Migration does not backfill pre-migration storylines.
 - **DeepSeek Flash 4.1 routing and vision** (`src/libs/ai.ts`, `src/libs/telegram-image.ts`): all DeepSeek calls now use `deepseek-flash`; normal calls explicitly disable the default high thinking mode, only `startSubagent` advisors enable high thinking, and Telegram images are sent with the main user text instead of being pre-described by Gemini.
 - **Diary retries** (`src/libs/diary.ts`, `src/services/persistence.ts`): Gemini diary generation and notification copy retry errors and empty output with bounded backoff, while group notification delivery retries transient failures and records successful delivery in SQLite so an unsent notice can resume after restart. Shutdown aborts in-flight diary model, wordcloud, Telegram, and GitHub work before closing persistence.
 - **Model-call timeouts** (`src/libs/ai.ts`, `src/libs/diary.ts`, `src/libs/telegram-image.ts`): main turns, subagents, vision calls, diary generation, and external fetches now have total timeout guards so one stuck request cannot pin typing/running state.
@@ -43,6 +45,7 @@
 
 ### Fixed
 
+- **Compaction and event lifecycle guards**: reject negated/question completion evidence, revalidate protected-summary retirement sources inside the commit transaction, and cancel stale commits without changing the summary or cursor. Programmatically retain protected unresolved items and concept definitions, including oversized legacy entries, so new output limits do not trap old summaries in retry loops.
 - **Proactive checker recovery** (`src/libs/proactive.ts`, `src/handlers/index.ts`): transient model/API failures now use bounded exponential backoff instead of permanently stopping the checker; successful silent checks reset the consecutive-failure count, and `/status` exposes checker health.
 - **Diary gaps after quiet days or restarts** (`src/libs/diary.ts`, `src/services/firestore.ts`, `src/app.ts`): startup and interval checks now catch up missing diaries from the previous three dates, with persisted runtime events as bounded fallback material when no structured observation or legacy entry is available.
 - **Retry-side diary duplication** (`src/libs/ai.ts`, `src/handlers/index.ts`, `src/services/firestore.ts`): retry turns no longer duplicate persistent diary writes or other side effects.
@@ -56,6 +59,7 @@
 
 ### Docs
 
+- **Event/concept memory guide and course**: document storage boundaries, budgets, source/version/reset validation, SQLite v7 backup and rollback, and the distinction between continuity and permanent persona changes. Real-model replay requires separate acceptance.
 - **README/docs sync** (`README.md`, `README.en.md`, `docs/architecture.md`, `docs/architecture.zh-CN.md`, `docs/configuration.md`, `docs/configuration.zh-CN.md`, `docs/commands-and-interactions.md`, `docs/commands-and-interactions.zh-CN.md`): documented the local wordcloud pipeline, preview command, local SQLite/envs, forwarded-message policy, bundled CJK font rendering, and layout/filtering behavior.
 
 ## [1.0.0] — 2026-05-21

@@ -84,6 +84,8 @@ function createHarness(
   } satisfies GroupRuntimeDependencies["config"];
 
   const dependencies: GroupRuntimeDependencies = {
+    knowledgeSnapshot: () => ({ generation: 0, sourceFloorTs: 0 }),
+    activeEventDirectory: () => "",
     config,
     appendRuntimeEvent: async (event) => {
       events.push(event);
@@ -585,10 +587,17 @@ test("records turns, skips compaction below both thresholds, and survives write 
 });
 
 test("compacts by event count, retains the working tail, filters turns, and commits atomically", async () => {
+  const retired = [{ item: "作业未完成", eventId: "source", quote: "作业完成了" }];
   const harness = createHarness();
   harness.setNow(9_000);
   harness.setRuntimeState({ summary: "previous", summaryCursorTs: 5, updatedAt: 0 });
-  harness.setRecentEvents([event(10), event(20), event(30), event(40), event(50)]);
+  harness.setRecentEvents([
+    { ...event(10), eventId: "source" },
+    event(20),
+    event(30),
+    event(40),
+    event(50),
+  ]);
   harness.setRecentTurns([
     { ...turnRecord, startedAt: 15 },
     { ...turnRecord, startedAt: 35 },
@@ -598,7 +607,7 @@ test("compacts by event count, retains the working tail, filters turns, and comm
     | undefined;
   harness.dependencies.generateConversationCompaction = async (params) => {
     request = params;
-    return { summary: "new", inputTokens: 7, outputTokens: 2 };
+    return { summary: "new", inputTokens: 7, outputTokens: 2, retired };
   };
   await harness.runtime.maybeCompact();
   assert.match(request!.eventText, /event-10/);
@@ -616,6 +625,7 @@ test("compacts by event count, retains the working tail, filters turns, and comm
       createdAt: 9_000,
     },
     { summary: "new", summaryCursorTs: 30, lastCompactedAt: 9_000 },
+    { drafts: [], retired, scope: { generation: 0, sourceFloorTs: 0, sourceIds: ["source"] } },
   ]);
 });
 
@@ -671,6 +681,9 @@ test("compaction is single-flight, retries after generation failure, and propaga
   });
   generationFailure.setRecentEvents([event(10), event(20), event(30), event(40), event(50)]);
   await assert.rejects(generationFailure.runtime.maybeCompact(), /AI failed/);
+  await generationFailure.runtime.maybeCompact();
+  assert.equal(attempts, 1);
+  generationFailure.setNow(31_000);
   await assert.rejects(generationFailure.runtime.maybeCompact(), /AI failed/);
   assert.equal(attempts, 2);
   assert.equal(generationFailure.commits.length, 0);

@@ -18,6 +18,16 @@ import {
 } from "../libs/diary-observations.js";
 import config from "../configs/env.js";
 import { getDatabase } from "./database.js";
+import { logger } from "../libs/logger.js";
+import type { KnowledgeDraft, KnowledgeRetirement } from "../libs/knowledge.js";
+import {
+  KnowledgeValidationError,
+  knowledgeSnapshot,
+  rememberKnowledge,
+  resetKnowledgeGeneration,
+  validateCompactionRetirements,
+  type KnowledgeWriteScope,
+} from "./knowledge.js";
 
 const DIARY_OBSERVATION_DEDUPE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 const DIARY_OBSERVATION_SAME_SOURCE_MERGE_WINDOW_MS = 2 * 60 * 1000;
@@ -719,6 +729,9 @@ export interface RuntimeReplyRef {
 }
 
 export interface RuntimeEventRecord {
+  eventId?: string;
+  sourceText?: string;
+  sourceEligible?: boolean;
   chatId: string;
   messageId?: number;
   updateId?: number;
@@ -818,7 +831,10 @@ function writeRuntimeGroupStateSync(patch: Partial<RuntimeGroupStateDoc>): void 
 }
 
 export async function resetRuntimeConversationSummary(): Promise<void> {
-  await writeRuntimeGroupState({ summary: "", summaryCursorTs: Date.now(), lastCompactedAt: 0 });
+  getDatabase().transaction(() => {
+    resetKnowledgeGeneration();
+    writeRuntimeGroupStateSync({ summary: "", summaryCursorTs: Date.now(), lastCompactedAt: 0 });
+  })();
 }
 
 export async function appendRuntimeEvent(record: RuntimeEventRecord): Promise<void> {
@@ -877,11 +893,14 @@ export async function loadRecentRuntimeEvents(
   const direction = params.newestFirst ? "DESC" : "ASC";
   const rows = getDatabase()
     .prepare(
-      `SELECT source_json FROM runtime_events ${where}
+      `SELECT firestore_id, source_json FROM runtime_events ${where}
        ORDER BY ts ${direction}, firestore_id ${direction} LIMIT ?`,
     )
-    .all(...bindings) as JsonRow[];
-  const records = parsePayloadRows<RuntimeEventRecord>(rows);
+    .all(...bindings) as (JsonRow & { firestore_id: string })[];
+  const records = rows.flatMap((row) => {
+    const record = parseJson<RuntimeEventRecord>(row.source_json);
+    return record ? [{ ...record, eventId: row.firestore_id }] : [];
+  });
   return params.newestFirst ? records.reverse() : records;
 }
 
@@ -979,12 +998,41 @@ function insertCompactionRecord(record: RuntimeCompactionRecord): void {
 export async function commitRuntimeCompaction(
   record: RuntimeCompactionRecord,
   state: Pick<RuntimeGroupStateDoc, "summary" | "summaryCursorTs" | "lastCompactedAt">,
+  knowledge?: {
+    drafts: KnowledgeDraft[];
+    scope: KnowledgeWriteScope;
+    retired?: KnowledgeRetirement[];
+  },
 ): Promise<boolean> {
   return getDatabase().transaction(() => {
     const cursor = getDatabase()
       .prepare("SELECT summary_cursor_ts FROM runtime_group WHERE firestore_id = 'group'")
       .get() as { summary_cursor_ts: number } | undefined;
     if ((cursor?.summary_cursor_ts ?? 0) !== record.oldCursorTs) return false;
+    if (knowledge && knowledgeSnapshot().generation !== knowledge.scope.generation) return false;
+    if (knowledge?.retired?.length) {
+      try {
+        validateCompactionRetirements(knowledge.retired, knowledge.scope);
+      } catch (err) {
+        if (!(err instanceof KnowledgeValidationError)) throw err;
+        logger.warn(
+          { reason: "stale_or_invalid_retirement" },
+          "compaction retirement rejected; summary and cursor preserved",
+        );
+        return false;
+      }
+    }
+    for (const draft of knowledge?.drafts ?? []) {
+      try {
+        rememberKnowledge(draft, knowledge!.scope, record.createdAt);
+      } catch (err) {
+        if (!(err instanceof KnowledgeValidationError)) throw err;
+        logger.warn(
+          { kind: draft.kind },
+          "compaction knowledge update rejected by validation or budget",
+        );
+      }
+    }
     insertCompactionRecord(record);
     writeRuntimeGroupStateSync(state);
     return true;

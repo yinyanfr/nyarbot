@@ -105,7 +105,11 @@ export async function indexMemoryBatch(
   })();
 }
 
-export function startMemoryEmbeddingIndex(db: SqliteDatabase, settings = config) {
+export function startMemoryEmbeddingIndex(
+  db: SqliteDatabase,
+  settings = config,
+  indexAdditional?: typeof indexMemoryBatch,
+) {
   const search = configuredMemorySearch(settings);
   if (!search) return;
   const shutdown = new AbortController();
@@ -114,8 +118,13 @@ export function startMemoryEmbeddingIndex(db: SqliteDatabase, settings = config)
     if (pending || shutdown.signal.aborted) return;
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(10_000)]);
     pending = indexMemoryBatch(db, search, signal)
-      .then((indexed) => {
+      .then(async (indexed) => {
         if (indexed) logger.info({ indexed }, "memory embeddings indexed");
+        if (indexAdditional && !signal.aborted) {
+          const knowledgeIndexed = await indexAdditional(db, search, signal);
+          if (knowledgeIndexed)
+            logger.info({ indexed: knowledgeIndexed }, "knowledge embeddings indexed");
+        }
       })
       .catch(() => {
         if (!shutdown.signal.aborted) logger.warn("memory embedding batch failed");

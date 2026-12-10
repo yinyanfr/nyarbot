@@ -58,6 +58,8 @@ node dist/app.js   # run the compiled bot
 - `src/libs/index.ts` — re-exports from `ai.ts`
 - `src/services/database.ts` — unified SQLite connection, schema initialization, and migrations
 - `src/services/persistence.ts` — SQLite operations for users, diary observations/generation records, runtime events/turns/state, and compactions
+- `src/services/knowledge.ts` — bounded ongoing events and scoped concepts (SQLite v7), verified direct-message evidence, reset generations, hybrid retrieval and active-event directory
+- `src/services/knowledge-index.ts` — version-checked event/concept embeddings, sharing the existing embedding worker without indexing raw chats or diary material
 - `src/services/github.ts` — Git Data API publishing: `pushDiaryToGithub()` batches Hexo Markdown and optional wordcloud image into one commit; external repo automation may deploy Pages
 - `src/global.d.ts` — shared `User`, `DiaryEntry`, `DiaryObservationV2`, and `DiaryGenerationRecord` types
 
@@ -90,3 +92,4 @@ node dist/app.js   # run the compiled bot
 - **`zod/v4`**: Import Zod from `zod/v4` (new mini API), not plain `zod`.
 - **Diary system**: Model writes structured observations via `writeDiary`. After 00:02, startup and interval checks scan the previous three dates; missing structured material falls back to legacy entries and then a bounded sample of persisted runtime events. Gemini 4 Hydrogen writes the diary through Cloudflare AI Gateway and Gemini 3.5 Flash-Lite writes its group notice; both model operations and the group notice delivery use bounded retries. SQLite records delivery by destination so checks can resume incomplete publication using the existing diary. Shutdown aborts active diary model, retry, Telegram, wordcloud, and GitHub operations before the database closes. Admin `/diary` is preview-only; `/diaryretry` can generate or resume publication for yesterday or earlier.
 - **Timezone**: Date formatting is centralized in `src/libs/time.ts` and uses `APP_TIMEZONE` (default `Asia/Shanghai`). Use `todayDateStr()`, `formatTimestamp()`, etc. — never manual Date offset math.
+- **Events and concepts**: Both are untrusted shared knowledge, not persona/rule authority. Active events do not expire due to silence. `/reset` preserves both stores while invalidating pending writes. Keep user-memory budgets unchanged; semantic indexes cover structured knowledge only. Proactive full turns share runtime context, but only current candidates may trigger speech.
