@@ -5,6 +5,10 @@ description: 按目录找到真实源码，在不接入生产服务的情况下�
 
 课程代码、行号和测试基于 [发布提交 `2433dea`](https://github.com/yinyanfr/nyarbot/tree/2433deab6c72ea1ccc44b39c22887badfd638fa1)。提交是仓库在某一时刻的版本；固定版本可以让网页的行号和你的练习对应。只读源码时点链接即可，不需要安装任何东西。
 
+新增的[长久记忆与规则审批](../long-term-rules/)和 [CodeAct 与隔离执行](../codeact/)使用较新的 [`9e0dfae`](https://github.com/yinyanfr/nyarbot/tree/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7) 快照；旧章节链接和练习仍对应原版本，不混用行号。若要运行这两章的测试，请在独立练习副本中将下方 `git switch --detach` 的提交替换为 `9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7`，再安装和编译。
+
+新专题入口：`src/services/bot-rules.ts` 管规则状态和预算，`src/handlers/bot-rules.ts` 管审批按钮与命令；`src/libs/codeact.ts` 管客户端会话，`src/services/codeact-broker.ts` 管隔离 worker，`sandbox/Dockerfile` 定义执行镜像。普通单元测试无需生产配置；真实 gVisor 集成与压力测试另有环境要求，不能把默认跳过视为验收通过。
+
 ## 先找到负责的目录
 
 `src/` 放 TypeScript 源码；`dist/` 是编译后交给 Node.js 运行的 JavaScript；`*.test.ts` 是测试。`website/` 是这门课程本身。要读一条消息，优先找 handler 的入口；遇到「模型没发言」，用函数名 `generateAiTurn` 和 `sendAiMessages` 分别追踪生成与投递。

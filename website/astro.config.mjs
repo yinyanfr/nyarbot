@@ -20,6 +20,7 @@ export default defineConfig({
           label: "核心概念",
           items: ["agent-harness", "tool-calling", "context", "memory-rag", "mcp"],
         },
+        { label: "进阶：持久约定与执行边界", items: ["long-term-rules", "codeact"] },
         { label: "从能跑到可靠", items: ["routing", "diary", "capstone"] },
         { label: "查阅", items: ["glossary", "source-map"] },
       ],

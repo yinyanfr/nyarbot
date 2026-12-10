@@ -69,4 +69,6 @@ for (const list of [lexical, semanticRows]) {
 
 </details>
 
+延伸阅读：[长久记忆与规则审批](../long-term-rules/)说明行为约定为什么不能混进群友事实检索。
+
 下一章：[资料在群外时，怎样读网页、图片和视频？](../mcp/)
