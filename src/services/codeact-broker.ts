@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import {
+  TELEGRAM_FILE_MAX_BYTES,
+  TELEGRAM_FILES_MAX_BYTES,
+  TELEGRAM_FILES_MAX_COUNT,
+} from "../libs/codeact-limits.js";
 
 const OUTPUT_LIMIT = 24_000;
 export const SANDBOX_IMAGE = "nyarbot-codeact:local";
@@ -85,6 +90,8 @@ export function createCodeActBroker(run = runDocker) {
       timer: NodeJS.Timeout;
       closing: boolean;
       retryDelayMs: number;
+      importedBytes: number;
+      importedFiles: number;
       destroying?: Promise<void>;
     }
   >();
@@ -132,7 +139,14 @@ export function createCodeActBroker(run = runDocker) {
       const timer = setTimeout(() => {
         void destroy(id).catch(() => undefined);
       }, 180_000);
-      sessions.set(id, { busy: true, timer, closing: false, retryDelayMs: 1_000 });
+      sessions.set(id, {
+        busy: true,
+        timer,
+        closing: false,
+        retryDelayMs: 1_000,
+        importedBytes: 0,
+        importedFiles: 0,
+      });
       try {
         const work = run(sandboxArgs(id));
         creationFinished = work.then(
@@ -157,22 +171,57 @@ export function createCodeActBroker(run = runDocker) {
       return { ok: true };
     }
     if (!sessions.has(id)) throw new Error("沙盒已失效");
+    const importing = body.action === "import";
     if (
-      body.action !== "execute" ||
-      typeof body.command !== "string" ||
-      !body.command.trim() ||
-      Buffer.byteLength(body.command) > 16_000
+      !importing &&
+      (body.action !== "execute" ||
+        typeof body.command !== "string" ||
+        !body.command.trim() ||
+        Buffer.byteLength(body.command) > 16_000)
     )
       throw new Error("无效执行请求");
     const session = sessions.get(id)!;
     if (session.closing) throw new Error("沙盒已失效，正在清理");
     if (session.busy) throw new Error("沙盒正在执行");
+    let data = "";
+    let path = "";
+    if (importing) {
+      if (
+        typeof body.data !== "string" ||
+        body.data.length > 4 * Math.ceil(TELEGRAM_FILE_MAX_BYTES / 3) ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)
+      )
+        throw new Error("无效附件数据");
+      const bytes = Buffer.from(body.data, "base64");
+      if (bytes.length > TELEGRAM_FILE_MAX_BYTES || bytes.toString("base64") !== body.data)
+        throw new Error("无效附件数据");
+      if (
+        session.importedFiles >= TELEGRAM_FILES_MAX_COUNT ||
+        session.importedBytes + bytes.length > TELEGRAM_FILES_MAX_BYTES
+      )
+        throw new Error("本轮附件预算已用尽");
+      session.importedFiles++;
+      session.importedBytes += bytes.length;
+      data = body.data;
+      path = `/work/attachment-${randomUUID()}`;
+    }
     session.busy = true;
     try {
       // Model input is stdin, never a host shell command or Docker argument.
       const result = await run(
-        ["exec", "-i", `nyarbot-codeact-${id}`, "sh", "-s"],
-        body.command,
+        importing
+          ? [
+              "exec",
+              "-i",
+              `nyarbot-codeact-${id}`,
+              "/opt/python/bin/python",
+              "-I",
+              "-c",
+              "import base64,os,sys\np=sys.argv[1]\nb=base64.b64decode(sys.stdin.buffer.read(),validate=True)\nf=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)\nwith os.fdopen(f,'wb') as out: out.write(b)",
+              path,
+            ]
+          : ["exec", "-i", `nyarbot-codeact-${id}`, "sh", "-s"],
+        importing ? data : String(body.command),
         25_000,
       );
       const state = await run(
@@ -188,6 +237,10 @@ export function createCodeActBroker(run = runDocker) {
         state.stdout.trim() !== "true"
       )
         throw new Error("沙盒已终止或状态无法确认，环境已失效");
+      if (importing) {
+        if (result.exitCode !== 0) throw new Error("附件传入沙盒失败");
+        return { path };
+      }
       return result;
     } catch (err) {
       await destroy(id).catch(() => undefined);
@@ -204,7 +257,7 @@ export function createCodeActBroker(run = runDocker) {
       for await (const chunk of req) {
         const data = Buffer.from(chunk as Uint8Array);
         size += data.length;
-        if (size > 20_000) throw new Error("请求过大");
+        if (size > 4 * Math.ceil(TELEGRAM_FILE_MAX_BYTES / 3) + 20_000) throw new Error("请求过大");
         chunks.push(data);
       }
       const result = await dispatch(

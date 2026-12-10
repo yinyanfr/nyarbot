@@ -9,6 +9,18 @@ description: 按目录找到真实源码，在不接入生产服务的情况下�
 
 新专题入口：`src/services/bot-rules.ts` 管规则状态和预算，`src/handlers/bot-rules.ts` 管审批按钮与命令；`src/libs/codeact.ts` 管客户端会话，`src/services/codeact-broker.ts` 管隔离 worker，`sandbox/Dockerfile` 定义执行镜像。普通单元测试无需生产配置；真实 gVisor 集成与压力测试另有环境要求，不能把默认跳过视为验收通过。
 
+### 1.1.0 附件专题
+
+[CodeAct 附件读取](../codeact/)的新增内容对应 [`v1.1.0`](https://github.com/yinyanfr/nyarbot/tree/v1.1.0)。在独立练习副本将下面的 checkout 目标替换为 `v1.1.0`，再安装和编译。入口为 `src/libs/telegram-files.ts`、`src/libs/codeact-limits.ts` 和 `sandbox/`。
+
+```sh
+node --import=./dist/test-setup.js --test \
+  dist/libs/telegram-files.test.js dist/libs/codeact.test.js \
+  dist/services/codeact-broker.test.js
+```
+
+这些普通测试不需要 Telegram 凭据或 Docker。Python 辅助工具测试需要安装镜像中固定版本的 EbookLib 和 Beautiful Soup，运行 `python3 -B -m unittest discover -s sandbox -p 'test_*.py'`。真实隔离测试另需 Linux、Docker、runsc 和新 worker 镜像；不要在共享生产机器运行 OOM/PID 压力练习。
+
 ## 先找到负责的目录
 
 ### 事件与规则专题：统一使用 v7

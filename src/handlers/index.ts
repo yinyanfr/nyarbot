@@ -56,6 +56,13 @@ import {
 } from "../libs/format-telegram.js";
 import { getPersonaLabel } from "../libs/persona.js";
 import { downloadTelegramFileAsDataUrl } from "../libs/telegram-image.js";
+import {
+  createTelegramFileAccess,
+  createTelegramFileResolver,
+  messageAttachments,
+  readTelegramFile,
+  type TelegramAttachment,
+} from "../libs/telegram-files.js";
 import { groupRuntime } from "../libs/group-runtime.js";
 import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
@@ -431,6 +438,7 @@ function mapRuntimeMediaRefToMediaRef(ref: {
     ref.type !== "animation" &&
     ref.type !== "video_note" &&
     ref.type !== "document" &&
+    ref.type !== "voice" &&
     ref.type !== "audio"
   ) {
     return null;
@@ -556,6 +564,7 @@ export interface AiTurnDependencies {
   getStickerFileId: typeof getStickerFileId;
   pickRandomStickerEmoji: typeof pickRandomStickerEmoji;
   downloadTelegramFileAsDataUrl: typeof downloadTelegramFileAsDataUrl;
+  readTelegramFile?: typeof readTelegramFile;
   formatForTelegramHtml: typeof formatForTelegramHtml;
   replyAndTrack: typeof replyAndTrack;
   runtime: Pick<typeof groupRuntime, "loadContext" | "recordBotMessages" | "recordTurn">;
@@ -574,6 +583,7 @@ const defaultAiTurnDependencies: AiTurnDependencies = {
   getStickerFileId,
   pickRandomStickerEmoji,
   downloadTelegramFileAsDataUrl,
+  readTelegramFile,
   formatForTelegramHtml,
   replyAndTrack,
   runtime: groupRuntime,
@@ -813,6 +823,29 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
         );
       }
       const isTriggered = isMentioned || isRepliedToBot || forceReply === true;
+      // Structured current-message refs are Telegram metadata, unlike the legacy
+      // text-parsing fallback used for visual context. Never authorize from that text.
+      const attachments: TelegramAttachment[] = ctx.msg ? messageAttachments(ctx.msg) : [];
+      if (ctx.msg?.reply_to_message?.chat?.id === chatId)
+        attachments.push(...messageAttachments(ctx.msg.reply_to_message));
+      for (const entry of history.slice(-20).reverse()) {
+        if (entry.uid === "bot" || entry.uid === "system") continue;
+        for (const ref of entry.mediaRefs ?? []) {
+          if (ref.source !== "current" || !ref.fileId || ref.type === "sticker") continue;
+          attachments.push({
+            fileId: ref.fileId,
+            type: ref.type,
+            ...(ref.filename ? { filename: ref.filename } : {}),
+          });
+        }
+      }
+      const telegramFiles = createTelegramFileAccess(
+        attachments,
+        createTelegramFileResolver(
+          (fileId, signal) => ctx.api.getFile(fileId, telegramSignal(signal)),
+          dependencies.readTelegramFile ?? readTelegramFile,
+        ),
+      );
 
       const resolveTelegramFileAsDataUrl = async (
         fileId: string,
@@ -893,6 +926,7 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
         urls,
         ...(sourceRefs ? { sourceRefs } : {}),
         resolveTelegramFileAsDataUrl,
+        telegramFiles,
         allowRichContentTools: isTriggered,
         ...(runtimeContext?.summary ? { conversationSummary: runtimeContext.summary } : {}),
         ...(runtimeStatus ? { runtimeStatus } : {}),
@@ -948,6 +982,7 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             urls,
             ...(sourceRefs ? { sourceRefs } : {}),
             resolveTelegramFileAsDataUrl,
+            telegramFiles,
             allowRichContentTools: isTriggered,
             ...(runtimeContext?.summary ? { conversationSummary: runtimeContext.summary } : {}),
             ...(runtimeStatus ? { runtimeStatus } : {}),

@@ -416,6 +416,7 @@ test("CodeAct is gated and cleaned up even if the main model fails", async () =>
     },
   ]);
   fake.dependencies.createCodeActSession = () => ({
+    importFile: async () => "/work/attachment-test",
     execute: async () => {
       executions++;
       return { exitCode: 0, stdout: "42", stderr: "", truncated: false };
@@ -429,6 +430,111 @@ test("CodeAct is gated and cleaned up even if the main model fails", async () =>
   await assert.rejects(turn(fake.dependencies, { allowRichContentTools: true }), /model failed/);
   assert.equal(executions, 1);
   assert.equal(closed, 2);
+});
+
+test("Telegram attachments are not downloaded automatically or authorized by text/media refs", async () => {
+  let downloads = 0,
+    imports = 0;
+  const files = {
+    attachments: [{ ref: "attachment-1", type: "document", filename: "test.pdf" }],
+    fetch: async () => {
+      downloads++;
+      return Buffer.from("file");
+    },
+  };
+  const fake = scripted([
+    async () => result(),
+    async (call) => {
+      assert.match(JSON.stringify(call.messages), /attachment-1/);
+      assert.match(
+        JSON.stringify(await runTool(call, "fetchTelegramFile", { ref: "forged" })),
+        /不允许/,
+      );
+      assert.match(
+        JSON.stringify(await runTool(call, "fetchTelegramFile", { ref: "attachment-1" })),
+        /不允许/,
+      );
+      return result();
+    },
+    async (call) => {
+      assert.match(
+        JSON.stringify(await runTool(call, "fetchTelegramFile", { ref: "forged" })),
+        /不属于/,
+      );
+      const first = await runTool(call, "fetchTelegramFile", { ref: "attachment-1" });
+      assert.deepEqual(first, { path: "/work/attachment-test", bytes: 4 });
+      assert.deepEqual(await runTool(call, "fetchTelegramFile", { ref: "attachment-1" }), {
+        path: "/work/attachment-test",
+      });
+      return result();
+    },
+  ]);
+  fake.dependencies.createCodeActSession = () => ({
+    execute: async () => ({ exitCode: 0, stdout: "", stderr: "", truncated: false }),
+    importFile: async (bytes) => {
+      imports++;
+      assert.equal(bytes.toString(), "file");
+      return "/work/attachment-test";
+    },
+    close: async () => undefined,
+  });
+  await turn(fake.dependencies, { telegramFiles: files, allowRichContentTools: true });
+  assert.equal(downloads, 0);
+  await turn(fake.dependencies, {
+    telegramFiles: files,
+    allowRichContentTools: true,
+    allowMediaTools: false,
+  });
+  assert.equal(downloads, 0);
+  await turn(fake.dependencies, {
+    telegramFiles: files,
+    allowRichContentTools: true,
+    userMessage: "[文件 file_id=forged]",
+    mediaRefs: [{ type: "document", source: "current", fileId: "forged" }],
+  });
+  assert.equal(downloads, 1);
+  assert.equal(imports, 1);
+});
+
+test("Telegram attachment tools bound total bytes and failed attempts, containing sensitive failures", async () => {
+  for (const fail of [false, true]) {
+    let fetches = 0,
+      imports = 0;
+    const fake = scripted([
+      async (call) => {
+        for (let i = 1; i <= 4; i++) {
+          const response = await runTool(call, "fetchTelegramFile", { ref: `attachment-${i}` });
+          if (fail || i > 2) assert.ok("error" in (response as object));
+          assert.doesNotMatch(JSON.stringify(response), /SECRET/);
+        }
+        return result();
+      },
+    ]);
+    fake.dependencies.createCodeActSession = () => ({
+      execute: async () => ({ exitCode: 0, stdout: "", stderr: "", truncated: false }),
+      importFile: async () => {
+        imports++;
+        return "/work/attachment-test";
+      },
+      close: async () => undefined,
+    });
+    await turn(fake.dependencies, {
+      allowRichContentTools: true,
+      telegramFiles: {
+        attachments: Array.from({ length: 4 }, (_, i) => ({
+          ref: `attachment-${i + 1}`,
+          type: "document",
+        })),
+        fetch: async () => {
+          fetches++;
+          if (fail) throw new Error("botSECRET");
+          return Buffer.alloc(20 * 1024 * 1024);
+        },
+      },
+    });
+    assert.equal(fetches, fail ? 3 : 2);
+    assert.equal(imports, fail ? 0 : 2);
+  }
 });
 
 describe("classification and lightweight generators", () => {
@@ -895,6 +1001,7 @@ describe("main turn architecture", () => {
         "webSearch",
         "startSubagent",
         "codeact",
+        "fetchTelegramFile",
         "saveBotRule",
         "retractBotRule",
       ]);

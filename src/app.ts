@@ -23,6 +23,7 @@ import { saveConversationBuffer, loadConversationBuffer } from "./libs/conversat
 import { pushMessage, type HistoryEntryKind } from "./libs/conversation-buffer.js";
 import { groupRuntime } from "./libs/group-runtime.js";
 import { downloadTelegramFileAsDataUrl } from "./libs/telegram-image.js";
+import { createTelegramFileResolver, readTelegramFile } from "./libs/telegram-files.js";
 import { closeVideoReader } from "./libs/video.js";
 import { DatabaseBackupService } from "./libs/database-backup.js";
 import { telegramSignal } from "./libs/abort.js";
@@ -156,6 +157,7 @@ export interface ProductionApplicationDependencies {
   checkAndGenerateWordcloud(): void;
   formatForTelegramHtml(text: string): string;
   downloadTelegramFileAsDataUrl(filePath: string, signal?: AbortSignal): Promise<string | null>;
+  readTelegramFile?: typeof readTelegramFile;
   pushMessage: typeof pushMessage;
   recordBotMessages(messages: string[]): Promise<unknown>;
   touchBotActivity(): void;
@@ -210,6 +212,7 @@ export const productionApplicationDependencies: ProductionApplicationDependencie
   checkAndGenerateWordcloud,
   formatForTelegramHtml,
   downloadTelegramFileAsDataUrl,
+  readTelegramFile,
   pushMessage,
   recordBotMessages: (messages) => groupRuntime.recordBotMessages({ messages }),
   touchBotActivity,
@@ -295,6 +298,10 @@ export function createProductionApplication(
     },
     startBackgroundServices() {
       const proactiveCallbacks: ProactiveCallbacks = {
+        resolveTelegramFile: createTelegramFileResolver(
+          (fileId, signal) => bot.api.getFile(fileId, telegramSignal(signal)),
+          dependencies.readTelegramFile ?? readTelegramFile,
+        ),
         sendText: async (text, signal) => {
           try {
             await sendFormatted(runtimeConfig.tgGroupId, text, signal);

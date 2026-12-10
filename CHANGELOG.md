@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-10
+
+### Release highlights
+
+- **On-demand Telegram attachments in offline CodeAct**: `fetchTelegramFile(ref)` imports only authorized attachments when requested by the model, then returns a random `/work` path for parsing. Passive turns can use current/replied attachments and the latest 20 hot-buffer messages; proactive turns can use only current probe candidates. Textual file IDs and arbitrary URLs grant no access.
+- **Bounded file handling**: maximum 20 MiB per file, three attempts and 40 MiB total per turn; successful repeated references reuse the imported path. The bot and broker enforce independent limits. Tokens, download URLs and host cache paths never enter the worker.
+- **Preinstalled file tools**: PDF, Office, EPUB, HTML/XML and image libraries, plus file/jq/unzip/7-Zip/FFmpeg. `safe-extract` bounds ZIP/TAR extraction and rejects dangerous entries; `read-epub` preserves reading order and emits complete JSON within 23,000 UTF-8 bytes. No OCR, speech transcription, generated-file export or runtime dependency installation.
+- **Compatibility and deployment**: SQLite stays at v7. Upgrade the bot, host broker and worker image together; rebuild the worker rather than reusing an old image. gVisor remains mandatory, workers remain offline, and shared services need no restart. Existing v7 backups and rollback procedures remain applicable.
+- **Regression fixes**: accept ordinary TAR `.`/`./` directory markers without accepting same-named files; bound EPUB output by serialized bytes to avoid broken JSON after broker truncation.
+
+### Earlier changes included in 1.1.0
+
 - **Long-term memory recall**: look up clearly requested memories before replying, and nudge the bot to check past preferences and agreements when recent context is insufficient. SQLite schema v4 adds optional self-hosted semantic search with shadow mode and keyword fallback; retention and greeting behavior are unchanged.
 
 ### Maintenance — 2026-11-17
