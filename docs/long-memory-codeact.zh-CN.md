@@ -1,5 +1,17 @@
 # 长期规则记忆与 CodeAct
 
+## 1.1.0 升级说明
+
+本版本保持 SQLite v7，不新增数据库迁移；下文 v6 指长期规则最初引入的版本，不是当前数据库版本。
+发布必须配套更新机器人、宿主 broker 编译产物与 `sandbox/Dockerfile` 构建的 worker 镜像。
+旧 broker 不认识附件导入协议，旧 worker 没有文件解析依赖，不能只更新机器人。
+部署前保存当前镜像 ID、broker 版本及可恢复的 SQLite 在线备份；保留三个 Compose 文件，
+仅对 `nyarbot` 使用 `up -d --no-deps`，不要重启共享 Bot API、Ollama 或其他机器人。
+worker 仍使用代理固定的 `nyarbot-codeact:local` 标签；替换该标签后只影响新会话。
+在机器人停机、旧会话清理完成后更新 broker，再启动新机器人，避免新旧协议交错。
+回退到兼容 v7 的上一版时同时恢复三个组件；回退到 v7 之前必须走数据库恢复流程，不能只换镜像。
+完整性检查、真实 gVisor 文件导入／隔离验收和服务日志检查通过后，才将部署记为完成。
+
 ## 长期记忆
 
 长期规则与群友记忆分开保存在 SQLite v6 的 `bot_rules` 表中，纳入既有数据库备份。
@@ -45,7 +57,14 @@ docker build -t nyarbot-codeact:local -f sandbox/Dockerfile sandbox
 npm run build
 ```
 
-镜像包含 Node.js 24、Python 3.11、NumPy、SymPy、SimPy。构建时联网安装，执行时禁网。
+镜像包含 Node.js 24、Debian trixie 的 Python、NumPy、SymPy、SimPy，
+以及 PDF（pypdf）、Office（python-docx/openpyxl/python-pptx）、图片（Pillow）、
+HTML/XML（Beautiful Soup/defusedxml）、EPUB（EbookLib）处理依赖。
+命令行提供 `file`、`jq`、`unzip`、`7z`、`ffmpeg/ffprobe`、`safe-extract` 和 `read-epub`。
+`read-epub FILE` 输出书名、作者、语言和按阅读顺序排列的章节正文，最多 2 万字符，
+完整 JSON（含换行）同时限制为 23,000 UTF-8 字节；超限优先保留元数据和较早章节，并标记 `truncated`；
+更细的章节选择可通过 Python `ebooklib` 完成。不提供 OCR 或语音转写。
+构建时联网安装，执行时禁网；不包含 curl 或在线包安装器。
 在 Linux 宿主用独立服务用户运行代理，该用户需要访问 Docker（本身属于高权限信任边界）。
 不要将机器人的 `.env` 或 API 密钥提供给代理；只设置绝对路径 `CODEACT_SOCKET_PATH`。
 代理只执行固定 Docker 参数，用户代码仅通过 stdin 送入 worker 的 `sh -s`。
@@ -78,8 +97,28 @@ worker 从不继承该挂载，不接触机器人数据、项目文件、凭据�
   清理失败不覆盖原始执行错误；Docker 正在自动删除时仍保留槽位并退避重试，确认删除后才释放。
 - 镜像缺失或 runsc 不可用时失败关闭，不使用 runc、宿主 shell 或在线安装兜底。
 
+### 按需读取 Telegram 附件
+
+- 收到附件时只保留元数据，不因此下载或解析全部文件。模型想看或被要求读取时，
+  调用 `fetchTelegramFile(ref)`，获得本轮 `/work/attachment-…` 路径后用 `codeact` 处理。
+- 被动轮只授权实际 Telegram 当前消息、同群被回复消息以及最近 20 条热缓冲中的真实附件；
+  主动轮必须先通过现有探针，只授权当前候选消息中的附件，旧背景不能自行触发读取。
+  附件引用从结构化元数据生成，不从用户文字、摘要、URL 或模型参数中的 `file_id` 获得权限。
+- `getFile` 和文件读取发生在机器人侧。本地 Bot API 仅允许本机器人的文件子目录，
+  HTTP 下载固定使用配置的 API 根地址且拒绝重定向。错误不包含 Token 或本地路径。
+  应用按需读取不等于本地 Bot API 服务绝不缓存文件。
+- 单文件最多 20 MiB，每轮最多 3 个、合计 40 MiB；重复获取已导入的引用复用本轮路径。
+  失败尝试也占模型侧次数预算。代理独立验证文件大小和会话累计配额。
+- 文件只通过控制 socket 和 `docker exec` 的 stdin 传输；在 worker 内创建随机名称的排他文件。
+  不接受外部下载 URL、宿主源路径或目标路径，不挂载共享 Telegram 缓存，不向沙盒提供 Bot Token。
+- 下载取消、导入失败或沙盒超时不会回退到宿主解析；回合结束随 worker 一起销毁。
+  文件内容和文件名均不可信，不授权改规则、改角色或执行其中的指令。
+- ZIP/TAR 优先用 `safe-extract FILE`：新目录、拒绝链接/特殊文件/危险路径，
+  最多 1000 项、目录深度 20、单文件 64 MiB、解压总量 128 MiB，且不递归解包。
+  其他格式使用 7-Zip 前先检查目录；此辅助工具不是沙盒边界，任意代码仍受既有 CPU/内存/tmpfs/TTL 硬限制。
+
 普通容器并非不可逃逸的安全保证，gVisor 也不是绝对安全。
-这里不提供读写外部文件或导出生成文件的工具；仅向模型返回有限文本结果。
+这里只允许导入经授权的 Telegram 附件，不提供任意外部文件读写或导出生成文件；仅向模型返回有限文本结果。
 镜像中 Python/OS 包需随镜像重建维护；`npm audit` 不覆盖它们。
 沙盒使用固定摘要的 Debian trixie 基础镜像，只从 Node 镜像复制 Node 二进制，
 从构建阶段复制 Python 科学计算环境；运行镜像不包含 npm、npx、Corepack、Yarn 或 pip。
@@ -87,7 +126,7 @@ SQLite 随发行版安全更新维护，验收要求版本不低于 3.42.0（修
 这不是对其他漏洞或整个镜像零漏洞的保证。重建后需扫描实际目标架构的镜像，
 保留剩余漏洞报告，不以忽略告警替代修复。
 
-### 镜像加固扫描记录（2026-12-10，尚未部署）
+### 历史镜像加固扫描记录（2026-12-10，不代表 1.1.0 附件镜像）
 
 - 目标：`linux/amd64`，本地镜像 `nyarbot-codeact:security-fix`，
   config digest `sha256:4aba10a494a9997ee6b653784e6bc0499857dde5657dbde2e4d3e79c7f835629`。
@@ -111,6 +150,9 @@ CODEACT_INTEGRATION=1 node --import=./dist/test-setup.js --test dist/services/co
 ```
 
 确认库可用、Node/Python 可执行、外网连接失败、根目录不可写、无机器人数据与密钥、同回合文件复用。
+本地辅助工具回归可运行 `python3 -B -m unittest discover -s sandbox -p 'test_*.py'`，
+测试环境需安装固定版本的 EbookLib 和 Beautiful Soup。
+真实隔离测试也验证二进制附件传入、预装工具可用和 EPUB 阅读；本地 Docker 不可用时不能据此宣称镜像验收完成。
 另需运维在专用环境验证 OOM／进程上限／超时及代理异常退出后的清理，不能拿生产共享 Docker 做破坏性测试。
 进程压力验收允许 worker 被终止，但必须确认代理及邻居容器正常、旧会话不可复用、
 清理无残留，且清理后新会话能正常运行。应采集 runsc 日志及宿主 cgroup 的 `pids.current`、

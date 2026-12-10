@@ -129,6 +129,7 @@ export function buildBufferLine(params: {
       parts.push(
         `[音频 file_id=${media.fileId ?? ""} thumb=${media.thumbnailFileId ?? ""} ${media.title ?? ""}]`,
       );
+    if (media.type === "voice") parts.push(`[语音 file_id=${media.fileId ?? ""}]`);
   }
   return parts.join(" ").slice(0, MAX_BUFFER_TEXT);
 }

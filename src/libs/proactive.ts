@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod/v4";
 import { containsTwitterStatusUrl, probeGate, generateAiTurn, type RichMediaRef } from "./ai.js";
+import { createTelegramFileAccess } from "./telegram-files.js";
 import {
   getHistory,
   pushMessage,
@@ -67,6 +68,7 @@ export interface ProactiveCallbacks {
   ) => Promise<void>;
   /** Resolve a Telegram file_id to a data URL so proactive turns can inspect images. */
   resolveTelegramFileAsDataUrl: (fileId: string, signal?: AbortSignal) => Promise<string | null>;
+  resolveTelegramFile?: (fileId: string, signal?: AbortSignal) => Promise<Buffer>;
 }
 
 export interface ProactiveDependencies {
@@ -370,6 +372,21 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
           if (stopped || signal.aborted || runtime.getActivityRevision() !== activityRevision)
             return;
           const recentImageMediaRefs = collectRecentImageMediaRefs(candidateHistory);
+          const candidateFiles = candidateHistory
+            .filter((entry) => entry.uid !== "bot" && entry.uid !== "system")
+            .flatMap((entry) =>
+              (entry.mediaRefs ?? [])
+                .filter((ref) => ref.source === "current" && ref.fileId && ref.type !== "sticker")
+                .map((ref) => ({
+                  fileId: ref.fileId!,
+                  type: ref.type,
+                  ...(ref.filename ? { filename: ref.filename } : {}),
+                })),
+            );
+          const telegramFiles = callbacks.resolveTelegramFile
+            ? createTelegramFileAccess(candidateFiles, callbacks.resolveTelegramFile)
+            : undefined;
+          const hasFiles = !!telegramFiles?.attachments.length;
           result = await runAiTurn({
             userContext: { uid: "proactive", nickname: "", memories: [] },
             userMessage:
@@ -389,8 +406,9 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
             abortSignal: signal,
             ...(recentImageMediaRefs.length > 0 ? { mediaRefs: recentImageMediaRefs } : {}),
             resolveTelegramFileAsDataUrl: callbacks.resolveTelegramFileAsDataUrl,
-            allowRichContentTools: recentImageMediaRefs.length > 0,
-            ...(recentImageMediaRefs.length > 0 ? { allowMediaTools: true } : {}),
+            ...(telegramFiles ? { telegramFiles } : {}),
+            allowRichContentTools: recentImageMediaRefs.length > 0 || hasFiles,
+            ...(recentImageMediaRefs.length > 0 || hasFiles ? { allowMediaTools: true } : {}),
           });
         } finally {
           dependencies.clearInterval(typingTimer);

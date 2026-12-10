@@ -8,6 +8,7 @@ export type MediaRefType =
   | "animation"
   | "video_note"
   | "document"
+  | "voice"
   | "audio";
 
 export interface MediaRef {
@@ -151,6 +152,9 @@ export async function extractContent(
           : {}),
         ...(m.audio.thumbnail?.file_id ? { thumbnailFileId: m.audio.thumbnail.file_id } : {}),
       });
+    }
+    if (m.voice) {
+      mediaRefs.push({ type: "voice", source, fileId: m.voice.file_id });
     }
   }
 

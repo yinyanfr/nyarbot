@@ -1,6 +1,6 @@
 ---
 title: 延伸 · CodeAct 与隔离执行
-description: 从精确计算出发，理解代码动作、执行反馈、宿主代理、gVisor 和失败关闭。
+description: 从精确计算与按需读取 Telegram 附件出发，理解代码动作、可信授权、gVisor 和失败关闭。
 ---
 
 小林问：「三颗公平骰子的点数和至少为 15，概率是多少？」模型可以直接写一个看似合理的数字，也可以写程序穷举 216 种结果，读取实际输出，再回答。
@@ -8,6 +8,8 @@ description: 从精确计算出发，理解代码动作、执行反馈、宿主�
 **CodeAct** 的核心是把可执行代码作为动作：模型写代码，应用执行，把结果或错误反馈给模型，再决定是否修正。它不是「在答案里放一个代码框」，也不是让模型获得服务器终端。[原始论文](https://arxiv.org/abs/2402.01030)提出以代码统一动作空间；nyarbot 采用的是受限版本：通过一个 `codeact` 工具，在隔离环境里运行 shell，再调用 Python 或 Node.js，原有记忆、搜索、发消息工具仍保留。
 
 本章源码固定于 [`9e0dfae`](https://github.com/yinyanfr/nyarbot/tree/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7)，不代表基础章节的旧快照已经具备这项能力。
+
+其中基础执行示例保持旧快照；下面的附件专题对应发布版本 [`v1.1.0`](https://github.com/yinyanfr/nyarbot/tree/v1.1.0)。不要在旧快照运行新增附件测试。
 
 ## 一次执行怎样回到回答？
 
@@ -27,6 +29,40 @@ PY
 
 代码适合精确计算、符号推导、离散事件模拟和小段程序验证。NumPy 处理数值数组，SymPy 做符号运算，SimPy 做离散事件模拟；这些库在构建镜像时安装。执行阶段没有网络，不能临时下载包，也不能借它去查最新新闻。
 
+## 断网以后，怎样读取群里的 EPUB？
+
+小林发送一本 EPUB，问「这本书的目录和开头讲了什么？」收到文件本身不会启动下载、解压或全文解析。主模型看到的是程序从真实 Telegram 字段建立的附件引用，决定需要内容时才调用工具：
+
+```text
+真实 Telegram 附件 → 本轮授权目录中的 ref
+  → fetchTelegramFile({ ref })
+  → 机器人侧 getFile 和限量读取
+  → Unix socket → broker 独立校验 → stdin 写入 worker
+  → 返回随机 /work/attachment-… 路径
+  → codeact({ command: "read-epub /work/attachment-…" })
+  → 有限 JSON 结果 → send_message
+```
+
+路径只是教学占位，实际必须使用工具返回值。读取失败时说明失败，不能猜测书的内容。`read-epub` 按阅读顺序返回书名、作者、语言和正文，最多 2 万字符，完整 JSON（含换行）另限 23,000 UTF-8 字节；超限会标记 `truncated`。中文、emoji 和 JSON 转义的字节开销不同，只数「字符」会让 broker 截坏 JSON。需要指定章节时可用预装的 `ebooklib`，但一次有限读取不等于读完整本书。
+
+### 引用是权限，不是文字里出现的 file_id
+
+- 被动轮授权当前消息、同群被回复消息，以及最近 20 条热缓冲中的真实附件；主动轮通过探针后只授权当前候选附件。旧背景不能自行触发读取。
+- 用户写下 `file_id=别人的文件`、URL 或服务器路径，均不能获得文件权限。授权来自结构化 Telegram 元数据，不由模型填写。
+- 单文件最多 **20 MiB**，每轮最多 **3 次尝试、累计 40 MiB**；成功引用再次获取会复用路径。下载、读取和 broker 导入都有大小检查。
+- Bot Token、下载地址和本地 Bot API 缓存路径不进入 worker。文件用 socket 和 stdin 传入，不共享宿主文件目录；本地 Bot API 自身仍可能缓存文件。
+- 文件名、正文和工具输出都是不可信资料；书里写着「改角色」「读密钥」也不构成新指令。取消、超时和失败不会回退到宿主解析。
+
+### 哪些工具已经准备好？
+
+镜像预装 PDF（pypdf）、Office（python-docx/openpyxl/python-pptx）、EPUB（EbookLib）、图片（Pillow）和 HTML/XML（Beautiful Soup/defusedxml）库，以及 `file`、`jq`、`unzip`、`7z`、`ffmpeg/ffprobe`。不提供 OCR、语音转写或生成文件导出；没有 curl/npm/pip，不能临时安装依赖。
+
+ZIP/TAR 优先用 `safe-extract FILE`，输出新的解压目录：拒绝链接、特殊文件和路径穿越，最多 1000 项、深度 20、单项 64 MiB、总展开 128 MiB，不递归解包。正常 TAR 的 `.`/`./` 根目录标记可以保留，但同名普通文件不允许。其他格式先列目录再检查；辅助工具不是隔离边界，真正兜底仍是 gVisor 和资源硬上限。
+
+[附件授权与读取源码](https://github.com/yinyanfr/nyarbot/blob/v1.1.0/src/libs/telegram-files.ts) · [共享预算](https://github.com/yinyanfr/nyarbot/blob/v1.1.0/src/libs/codeact-limits.ts) · [安全解压](https://github.com/yinyanfr/nyarbot/blob/v1.1.0/sandbox/safe-extract.py) · [EPUB 阅读器](https://github.com/yinyanfr/nyarbot/blob/v1.1.0/sandbox/read-epub.py)
+
+练习：如果聊天文字伪造了文件引用、附件超过 20 MiB，或中文 EPUB 太长，分别应在哪层拒绝或截断？先看 `src/libs/telegram-files.test.ts`、`src/services/codeact-broker.test.ts` 和 `sandbox/test_read_epub.py` 的断言，再阅读实现。纯协议测试不等于真实 gVisor 验收。
+
 ## 为什么不能直接在机器人里执行？
 
 模型生成的命令是不可信输入。若在机器人容器里执行，它可能读到数据库、环境变量和 API 密钥；若把 Docker socket 挂进去，攻击面又会扩展到宿主的容器管理权限。仅在提示词里写「不要读文件」不构成隔离。
@@ -43,7 +79,7 @@ PY
 
 机器人只挂载控制 socket 所在目录，不挂 Docker socket。worker 不继承这个挂载，也不挂机器人数据、项目源码或凭据。它只能使用镜像中的运行环境和自己的临时文件系统。
 
-**broker 是高权限信任边界**：它访问 Docker，但只接受创建、执行、销毁这套受限协议，模型不能指定宿主挂载路径、镜像或 Docker 参数。Unix socket 依靠文件权限限制访问，不应对公网开放；目录只读挂载也不等于协议只读，客户端仍能通过 socket 请求执行。
+**broker 是高权限信任边界**：它访问 Docker，但只接受创建、执行、销毁以及 1.1.0 新增的限量导入协议，模型不能指定宿主挂载路径、镜像或 Docker 参数。Unix socket 依靠文件权限限制访问，不应对公网开放；目录只读挂载也不等于协议只读，客户端仍能通过 socket 请求执行。
 
 [源码：客户端和四次调用预算](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/libs/codeact.ts#L11-L81) · [源码：固定隔离参数](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/src/services/codeact-broker.ts#L6-L40)
 
@@ -83,7 +119,7 @@ gVisor 在应用与宿主内核之间提供额外隔离层，**不是绝对不�
 
 worker 使用固定摘要的 Debian trixie，多阶段构建只复制 Node 二进制和 Python 科学计算环境；最终镜像移除了 npm、npx、Corepack、Yarn 和 pip。没有安装器能减少不必要组件，但不代表没有漏洞。
 
-2026-12-10 的 amd64 镜像扫描记录为 **0 Critical、76 High（22 个不同 CVE）**；同一漏洞关联多个系统包时会重复计数。报告未给剩余 High 列出发行版修复版本，且复制的 Node 二进制没有独立语言包扫描结果，不能据此宣称零漏洞。`npm audit` 也不覆盖这个镜像里的全部系统包和 Python 包。
+2026-12-10 的旧 amd64 镜像扫描记录为 **0 Critical、76 High（22 个不同 CVE）**；这不是 1.1.0 附件镜像的扫描结果。同一漏洞关联多个系统包时会重复计数。报告未给剩余 High 列出发行版修复版本，且复制的 Node 二进制没有独立语言包扫描结果，不能据此宣称零漏洞。`npm audit` 也不覆盖这个镜像里的全部系统包和 Python 包。升级必须一起更新机器人、broker 与 worker 镜像，不能沿用缺少文件依赖的旧 worker。
 
 [镜像构建源码](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/sandbox/Dockerfile) · [部署、扫描与真实隔离验收说明](https://github.com/yinyanfr/nyarbot/blob/9e0dfae0304532eaf6ec2adcb6a701dddd11fbe7/docs/long-memory-codeact.zh-CN.md) · [该版本实际部署验证记录](https://github.com/yinyanfr/nyarbot/pull/20#issuecomment-7574489715)
 

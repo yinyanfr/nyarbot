@@ -4,7 +4,7 @@
 
 A tsundere high-school catgirl AI that lives inside your Telegram group chat.
 
-[![Release](https://img.shields.io/badge/release-1.0.0-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.1.0-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.md#prerequisites)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -245,8 +245,9 @@ Husky + lint-staged automatically run Prettier and ESLint on staged `.ts` files.
 
 ## Release Notes
 
-- Current release: [`1.0.0`](CHANGELOG.md)
-- Recent updates: DeepSeek Flash now handles normal chat, tools, and inline image understanding while high thinking is reserved for the advisor; Gemini 3.5 Flash-Lite still takes over unavailable replies; diary generation, notice generation, and group delivery now use bounded retries; proactive turns use candidate windows and activity revisions to prevent duplicate or stale replies
+- Current release: [`1.1.0`](CHANGELOG.md)
+- Highlights: SQLite v7 events/concepts and approved long-term rules; on-demand Telegram attachments in offline CodeAct, limited to 20 MiB per file, three files and 40 MiB per turn. PDF/Office/EPUB libraries, archive tools and FFmpeg are preinstalled; no eager attachment parsing, OCR or speech transcription.
+- Upgrade the bot, host broker and worker image together. Shared Telegram Bot API and Ollama services need no restart. [Deployment and security boundaries (Chinese)](docs/long-memory-codeact.zh-CN.md) · [CodeAct course (Chinese)](https://yinyanfr.github.io/nyarbot/codeact/)
 
 ## Disclaimer
 

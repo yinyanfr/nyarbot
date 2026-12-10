@@ -4,6 +4,66 @@ import { setImmediate } from "node:timers/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { createCodeActBroker, runDocker, sandboxArgs } from "./codeact-broker.js";
+import { TELEGRAM_FILE_MAX_BYTES } from "../libs/codeact-limits.js";
+
+test("file imports use only bounded stdin and generated sandbox paths, never host copies", async (t) => {
+  const calls: { args: string[]; input: string }[] = [];
+  const broker = createCodeActBroker(async (args, input = "") => {
+    calls.push({ args, input });
+    return {
+      exitCode: 0,
+      stdout: args[0] === "inspect" ? "true" : "",
+      stderr: "",
+      truncated: false,
+    };
+  });
+  t.after(() => broker.close());
+  const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
+  const data = Buffer.from([0, 255, 10]).toString("base64");
+  const first = await broker.dispatch({ action: "import", id, data, path: "/etc/secret" });
+  assert.ok("path" in first && /^\/work\/attachment-[a-f0-9-]{36}$/.test(first.path));
+  assert.equal(calls[1]?.input, data);
+  assert.ok(calls[1]?.args.includes("-I"));
+  assert.ok(
+    !calls.some(({ args }) => args.some((arg) => /\/etc\/secret|--mount|--volume/.test(arg))),
+  );
+  for (const invalid of [
+    "!",
+    "YQ=",
+    "YR==",
+    123,
+    "x".repeat(4 * Math.ceil(TELEGRAM_FILE_MAX_BYTES / 3) + 1),
+  ]) {
+    await assert.rejects(broker.dispatch({ action: "import", id, data: invalid }), /无效/);
+  }
+  await broker.dispatch({ action: "import", id, data });
+  await broker.dispatch({ action: "import", id, data });
+  await assert.rejects(broker.dispatch({ action: "import", id, data }), /预算/);
+  assert.equal(calls.filter(({ args }) => args[0] === "exec").length, 3);
+  await broker.dispatch({ action: "destroy", id });
+  await assert.rejects(broker.dispatch({ action: "import", id, data }), /失效/);
+});
+
+test("file imports enforce aggregate byte budgets and destroy workers on transfer failure", async (t) => {
+  let fail = false;
+  const broker = createCodeActBroker(async (args) => ({
+    exitCode: fail && args[0] === "exec" ? 1 : 0,
+    stdout: args[0] === "inspect" ? "true" : "",
+    stderr: "",
+    truncated: false,
+  }));
+  t.after(() => broker.close());
+  const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
+  const data = Buffer.alloc(TELEGRAM_FILE_MAX_BYTES).toString("base64");
+  await broker.dispatch({ action: "import", id, data });
+  await broker.dispatch({ action: "import", id, data });
+  await assert.rejects(broker.dispatch({ action: "import", id, data: "YQ==" }), /预算/);
+  await broker.dispatch({ action: "destroy", id });
+  const next = (await broker.dispatch({ action: "create" })) as { id: string };
+  fail = true;
+  await assert.rejects(broker.dispatch({ action: "import", id: next.id, data: "YQ==" }), /传入/);
+  await assert.rejects(broker.dispatch({ action: "execute", id: next.id, command: "ls" }), /失效/);
+});
 
 test("shutdown waits for in-flight creation before destroying and rejects new work", async () => {
   let finish!: () => void;
@@ -254,16 +314,41 @@ test(
     const broker = createCodeActBroker(runDocker);
     t.after(() => broker.close());
     const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
+    const imported = (await broker.dispatch({
+      action: "import",
+      id,
+      data: Buffer.from([0, 255, 10]).toString("base64"),
+    })) as { path: string };
     const result = (await broker.dispatch({
       action: "execute",
       id,
       command: `node -e "console.log(6*7)"
 python - <<'PY'
 import os, shutil, socket, sqlite3, numpy, sympy, simpy
+import pypdf, docx, openpyxl, pptx, PIL, bs4, defusedxml
+from ebooklib import epub
+import json, subprocess
+assert open('${imported.path}', 'rb').read() == bytes([0,255,10])
+assert all(shutil.which(name) for name in ('file','jq','unzip','7z','ffmpeg','ffprobe','safe-extract','read-epub'))
+book = epub.EpubBook()
+book.set_identifier('test')
+book.set_title('Test Book')
+book.set_language('en')
+chapter = epub.EpubHtml(title='Chapter', file_name='chapter.xhtml')
+chapter.content = '<h1>Hello EPUB</h1>'
+book.add_item(chapter)
+book.add_item(epub.EpubNav())
+book.add_item(epub.EpubNcx())
+book.toc = [chapter]
+book.spine = [chapter]
+epub.write_epub('/work/test.epub', book)
+parsed = json.loads(subprocess.check_output(['read-epub', '/work/test.epub']))
+assert parsed['metadata']['title'] == 'Test Book'
+assert 'Hello EPUB' in parsed['chapters'][0]
 assert os.getuid() == 65534
 assert sqlite3.sqlite_version_info >= (3, 42, 0)
 assert sqlite3.connect(':memory:').execute('select 6 * 7').fetchone()[0] == 42
-assert all(shutil.which(name) is None for name in ('npm', 'npx', 'corepack', 'yarn', 'pip', 'pip3'))
+assert all(shutil.which(name) is None for name in ('curl', 'npm', 'npx', 'corepack', 'yarn', 'pip', 'pip3'))
 assert not os.path.exists('/app/data')
 assert not os.path.exists('/var/run/docker.sock')
 assert not any('KEY' in k or 'TOKEN' in k for k in os.environ)

@@ -1,5 +1,6 @@
 import { request } from "node:http";
 import config from "../configs/env.js";
+import { TELEGRAM_FILE_MAX_BYTES } from "./codeact-limits.js";
 
 export interface CodeActResult {
   exitCode: number;
@@ -46,31 +47,43 @@ export function createCodeActSession(socketPath = config.codeactSocketPath) {
       req.end(JSON.stringify(body));
     });
   }
+  async function perform(body: object, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!socketPath) throw new Error("CodeAct 未配置隔离执行代理");
+    if (closed || busy) throw new Error("沙盒已关闭或正在执行，请串行调用");
+    busy = true;
+    try {
+      if (!sessionId) {
+        // Creation has its own timeout: even if the turn is cancelled, retain the ID
+        // so finally can destroy it. The broker also enforces a hard session TTL.
+        creating = call({ action: "create" }).then((created) => {
+          sessionId = String(created.id);
+        });
+        await creating;
+      }
+      signal?.throwIfAborted();
+      if (closed) throw new Error("沙盒已关闭");
+      return await call({ ...body, id: sessionId }, signal);
+    } finally {
+      busy = false;
+    }
+  }
   return {
     async execute(command: string, signal?: AbortSignal): Promise<CodeActResult> {
       signal?.throwIfAborted();
-      if (!socketPath) throw new Error("CodeAct 未配置隔离执行代理");
       if (closed || busy) throw new Error("沙盒已关闭或正在执行，请串行调用");
       if (++calls > 4) throw new Error("本轮最多执行 4 次");
-      busy = true;
-      try {
-        if (!sessionId) {
-          // Creation has its own timeout: even if the turn is cancelled, retain the ID
-          // so finally can destroy it. The broker also enforces a hard session TTL.
-          creating = call({ action: "create" }).then((created) => {
-            sessionId = String(created.id);
-          });
-          await creating;
-        }
-        signal?.throwIfAborted();
-        if (closed) throw new Error("沙盒已关闭");
-        return (await call(
-          { action: "execute", id: sessionId, command },
-          signal,
-        )) as unknown as CodeActResult;
-      } finally {
-        busy = false;
-      }
+      return (await perform({ action: "execute", command }, signal)) as unknown as CodeActResult;
+    },
+    async importFile(bytes: Buffer, signal?: AbortSignal): Promise<string> {
+      if (bytes.length > TELEGRAM_FILE_MAX_BYTES) throw new Error("附件超过 20 MiB 限制");
+      const result = await perform({ action: "import", data: bytes.toString("base64") }, signal);
+      if (
+        typeof result.path !== "string" ||
+        !/^\/work\/attachment-[a-f0-9-]{36}$/.test(result.path)
+      )
+        throw new Error("无效附件路径");
+      return result.path;
     },
     async close(): Promise<void> {
       closed = true;

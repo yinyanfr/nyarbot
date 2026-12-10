@@ -4,7 +4,7 @@
 
 一只住在 Telegram 群聊里的傲娇高中生猫娘 AI。
 
-[![Release](https://img.shields.io/badge/release-1.0.0-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.1.0-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.zh-CN.md#前置条件)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -259,8 +259,9 @@ English docs:
 
 ## Release Notes
 
-- 当前发布版本：[`1.0.0`](CHANGELOG.md)
-- 最近更新重点：DeepSeek Flash 统一处理普通对话、工具调用和图片正文，只有 advisor 启用 high 思考；DeepSeek 不可用时由 Gemini 3.5 Flash-Lite 接管主动/被动回复；日记生成、导读和群通知发送加入有界重试；主动插话加入候选窗口和活动版本校验，避免重复或过时回复
+- 当前发布版本：[`1.1.0`](CHANGELOG.md)
+- 最近更新重点：SQLite v7 事件／概念与长期规则记忆；CodeAct 按需读取 Telegram 附件，单文件最多 20 MiB、每轮最多 3 个且合计 40 MiB；预装 PDF／Office／EPUB、压缩包和 FFmpeg 工具，沙盒仍禁网，不自动读取全部附件，不提供 OCR 或语音转写。
+- 升级须同时更新机器人、宿主 broker 和 worker 镜像；无需重启共享 Telegram Bot API 或 Ollama。[部署与安全边界](docs/long-memory-codeact.zh-CN.md) · [教学：CodeAct 与附件读取](https://yinyanfr.github.io/nyarbot/codeact/)
 
 ## Disclaimer
 
