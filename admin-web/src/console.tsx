@@ -17,25 +17,42 @@ import {
   Typography,
   type DatePickerProps,
 } from "antd";
-import { api, pretty, stamp } from "./api";
+import { api, stamp } from "./api";
+import { ReadableFields } from "./readable";
 import styles from "./styles.module.css";
 
 const actions = [
   {
     action: "pause",
     name: "暂停主动发言",
+    openLabel: "设置主动暂停",
+    submitLabel: "确认暂停主动发言",
+    effect: "修改运行状态",
     description: "保留被动回复；正在进行的主动交付也会受到暂停约束。",
   },
-  { action: "resume", name: "恢复主动发言", description: "恢复现有主动检查器，不新增定时问候。" },
+  {
+    action: "resume",
+    name: "恢复主动发言",
+    openLabel: "设置主动恢复",
+    submitLabel: "确认恢复主动发言",
+    effect: "修改运行状态",
+    description: "恢复并重新调度主动检查，不保证立即发言，不新增定时问候。",
+  },
   {
     action: "diary-preview",
     name: "日记预览",
+    openLabel: "配置日记预览",
+    submitLabel: "生成日记预览",
+    effect: "仅网页预览 · 调用模型",
     description: "生成选定日期的预览，不保存、不发布。",
     date: true,
   },
   {
     action: "diary-publish",
     name: "补生成 / 补发日记",
+    openLabel: "配置日记补发",
+    submitLabel: "确认补生成并发布",
+    effect: "保存数据 · 真实外部交付",
     description: "仅昨天及更早日期，按现有发布账本补齐。会实际发送！",
     date: true,
     danger: true,
@@ -43,34 +60,56 @@ const actions = [
   {
     action: "wordcloud",
     name: "词云预览",
+    openLabel: "选择词云日期",
+    submitLabel: "生成词云预览",
+    effect: "仅网页预览",
     description: "在网页查看选定日期词云，不发送群消息。",
     date: true,
   },
   {
     action: "backup",
     name: "加密数据库备份",
-    description: "复用在线快照、加密、保留策略及管理员私信交付。",
+    openLabel: "查看备份说明",
+    submitLabel: "创建并私信备份",
+    effect: "写入备份 · 真实管理员私信",
+    description:
+      "创建机器人数据库在线快照并加密，按现有策略保留文件，并通过 Telegram 私信交付管理员。不含网站会话与审计数据库。",
   },
   {
     action: "voice",
     name: "コハク语音预听",
-    description: "四种日语风格，网页预听；共享现有并发与 15 秒冷却。",
+    openLabel: "配置语音预听",
+    submitLabel: "合成预听音频",
+    effect: "仅网页播放 · 占用共享冷却",
+    description:
+      "按所选日语台词和四种风格合成音频，在任务结果中播放，不发群消息；共享现有并发与 15 秒冷却。",
   },
   {
     action: "index",
     name: "补齐知识索引",
+    openLabel: "查看索引任务",
+    submitLabel: "处理一批知识索引",
+    effect: "写入索引 · 调用嵌入服务",
     description: "处理一批最多 8 条缺失或过期的事件/概念索引；不索引原始群聊。",
   },
   {
     action: "reset",
     name: "清空会话上下文",
-    description: "与 /reset 一致，保留长期用户记忆、事件和概念。",
+    openLabel: "查看重置范围",
+    submitLabel: "确认清空会话上下文",
+    effect: "清空短期上下文",
+    description:
+      "与 /reset 一致，清空会话历史与上下文摘要，保留长期用户记忆、事件和概念。机器人正忙时拒绝执行。",
     danger: true,
   },
   {
     action: "diagnostics",
     name: "运行诊断",
-    description: "检查 SQLite 完整性、runtime 和已配置功能状态。",
+    openLabel: "查看诊断说明",
+    submitLabel: "执行只读诊断",
+    effect: "只读检查",
+    description:
+      "检查 SQLite 完整性、会话运行状态、主动检查器及已配置功能。结果显示在网页，不自动修复、不重启服务、不发送消息。",
   },
 ];
 interface Job {
@@ -109,9 +148,7 @@ function JobResult({ result }: { result: string | null }) {
           src={`data:image/png;base64,${value.image}`}
         />
       )}
-      {!value.audio && !value.image && !value.text && (
-        <pre className={styles.code}>{pretty(value)}</pre>
-      )}
+      {!value.audio && !value.image && !value.text && <ReadableFields value={value} />}
     </Space>
   );
 }
@@ -177,11 +214,13 @@ export function Console() {
         showIcon
         type="info"
         title="所有操作需要确认，任务串行执行；发布、备份交付会真实发送 Telegram 消息。"
+        description="卡片按钮只打开配置或确认窗口，不会立即执行。输入“确认”并点击窗口内的执行按钮后，才会提交任务；结果在下方任务记录查看。"
       />
       <Row gutter={[16, 16]}>
         {actions.map((action) => (
           <Col xs={24} md={12} xl={8} key={action.action}>
             <Card className={styles.actionCard} title={action.name}>
+              <Tag>{action.effect}</Tag>
               <Typography.Paragraph type="secondary">{action.description}</Typography.Paragraph>
               <Button
                 danger={action.danger}
@@ -191,7 +230,7 @@ export function Console() {
                   setConfirm("");
                 }}
               >
-                打开操作
+                {action.openLabel}
               </Button>
             </Card>
           </Col>
@@ -262,10 +301,16 @@ export function Console() {
         onCancel={() => setSelected(undefined)}
         onOk={launch}
         confirmLoading={busy}
-        okText="提交任务"
+        okText={selected?.submitLabel ?? "确认执行"}
         okButtonProps={{ disabled: confirm !== "确认", danger: selected?.danger }}
       >
         <Typography.Paragraph>{selected?.description}</Typography.Paragraph>
+        <Alert
+          type={selected?.danger || selected?.action === "backup" ? "warning" : "info"}
+          showIcon
+          title={selected?.effect}
+          description="当前仅在查看操作说明，尚未执行。确认提交后任务串行运行，关闭窗口不代表取消已提交的任务。"
+        />
         <Space orientation="vertical" size={16} className={styles.full}>
           {selected?.date && (
             <DatePicker

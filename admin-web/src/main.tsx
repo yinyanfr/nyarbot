@@ -93,7 +93,8 @@ function Login() {
 
 const navItems = [
   { key: "/", icon: <DashboardOutlined />, label: "概览" },
-  { key: "/users", icon: <TeamOutlined />, label: "用户与记忆" },
+  { key: "/users", icon: <TeamOutlined />, label: "用户查看器" },
+  { key: "/memories", icon: <ReadOutlined />, label: "记忆查看器" },
   { key: "/diary", icon: <FileTextOutlined />, label: "日记管理" },
   { key: "/knowledge", icon: <ReadOutlined />, label: "事件与概念" },
   { key: "/rules", icon: <SafetyCertificateOutlined />, label: "长期规则" },
@@ -166,6 +167,7 @@ function Workspace({ session, logout }: { session: Session; logout: () => Promis
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/users" element={<DataBrowser key="users" group="users" />} />
+            <Route path="/memories" element={<DataBrowser key="memories" group="memories" />} />
             <Route path="/diary" element={<DataBrowser key="diary" group="diary" />} />
             <Route path="/knowledge" element={<DataBrowser key="knowledge" group="knowledge" />} />
             <Route path="/rules" element={<DataBrowser key="rules" group="rules" />} />

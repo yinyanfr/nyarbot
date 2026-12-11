@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Split administrator user and memory viewers; add exact nickname/UID filtering, visible memory ownership, and paginated personal memories in user details.
+- Combine events and concepts in one business view with readable Chinese details, revision history and index status; retain the raw database browser and existing JSON editing/conflict semantics.
+- Give every console action explicit configuration and execution labels, effect descriptions and readable structured results; opening or cancelling a dialog never submits a task.
+
+### Fixed
+
+- Clear source pagination, search, sorting and selection when following database relations.
+- Restore server-side sorting for real business columns and show memory records newest first by default; do not offer SQL sorting for JSON-derived fields.
+
 ## [1.3.0] — 2026-12-11
 
 ### Added
