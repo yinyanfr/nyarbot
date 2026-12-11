@@ -1,5 +1,9 @@
 # Configuration
 
+## Optional management website (1.3.0)
+
+Disabled by default. Append `compose.admin.yaml` to enable the bot's private RPC with `ADMIN_SOCKET_PATH`, `ADMIN_SOCKET_KEY_FILE` and `ADMIN_AUDIT_PATH`. The website uses `WEB_ORIGIN=https://nyar.yinyan.fr`, loopback port `20911` and existing Nginx TLS. Administrator identity remains `TG_ADMIN_UID`; ordinary Telegram users only see a placeholder. Use an independent random RPC key, never the Bot Token. See the [setup, permissions and backup guide (Chinese)](admin-web.zh-CN.md).
+
 ## Optional Japanese voice (1.2.0)
 
 Leave `AIVISSPEECH_URL` empty to disable voice (default). On Mac use the GUI API at `http://127.0.0.1:10101` and optionally set `VOICE_FFMPEG_PATH=/opt/homebrew/bin/ffmpeg` (default: `ffmpeg`). Docker appends `compose.voice.yaml` after existing overlays. See the [voice guide](voice.zh-CN.md) for fixed Kohaku styles, installation, attribution and limits, and the [release/rollback runbook](release-1.2.0.zh-CN.md).

@@ -23,6 +23,10 @@ node --import=./dist/test-setup.js --test \
 
 ## 先找到负责的目录
 
+### 1.3.0 管理网站专题
+
+[安全管理面](../admin-web/)对应 [`v1.3.0`](https://github.com/yinyanfr/nyarbot/tree/v1.3.0)。入口为 `admin-web/src/`（React）、`admin-web/server/`（会话和 HTTP 边界）及 `src/admin/`（机器人私有 RPC 与业务操作）。练习用独立副本 checkout `v1.3.0`，根项目安装并编译后运行 `node --import=./dist/test-setup.js --test 'dist/admin/*.test.js'`；再到 `admin-web` 安装并运行 `npm test`。浏览器测试还需 Chromium，详见该章。不需 Telegram 凭据，不启动机器人或生产部署。
+
 ### 1.2.0 语音专题
 
 [日语语音](../voice/)使用 [`v1.2.0`](https://github.com/yinyanfr/nyarbot/tree/v1.2.0)。入口为 `src/libs/voice.ts`、`src/handlers/reply-and-track.ts` 和 `compose.voice.yaml`。普通测试模拟 Engine；真实合成测试需显式开启，不发送 Telegram。生产镜像扫描、Telegram 播放与翻译验收不能用单元测试替代。

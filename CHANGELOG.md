@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.3.0] — 2026-12-11
+
+### Added
+
+- Optional React management website with legacy Telegram Login Widget, an ordinary-user placeholder, and an administrator-only dashboard, database browser, business-data editor, console, task details and audit trail. Uses Ant Design and CSS Modules, not Tailwind.
+- Authenticated private Unix-socket RPC in the existing bot process: no second Telegram poller, Bot Token, production-database mount, Docker socket, arbitrary SQL or shell in the website.
+- Serialized console tasks for proactive pause/resume, diary preview/retry, wordcloud preview, encrypted backup, four-style Kohaku previews, knowledge-index batches, context reset and diagnostics.
+- Dedicated Compose overlay, loopback-only `20911` port, existing-certificate Nginx template, deployment/rollback runbook and a course chapter on authorization and safe administration.
+
+### Security
+
+- Validate Telegram HMAC, freshness, one-time login challenges and replay protection. Require secure sessions, administrator authorization at both boundaries, Origin and CSRF checks for mutations.
+- Restrict writes to business operations with revision/conflict checks and existing retraction semantics. Published diaries cannot be deleted; edits never republish automatically. Internal/index/publication tables remain read-only.
+- Separate website sessions and audit SQLite files from bot schema v7. Expose bounded redacted log summaries and controlled failure reasons, not exception payloads or stacks. Website image build tools remain in the build stage.
+
+### Fixed
+
+- Preserve SQLite numeric/NULL types when browsing so memory records remain editable; truncate text only.
+- Reset and control console task dates to prevent submitting a hidden date from an earlier dialog.
+- Record task failures with a task ID; return safe actionable reasons while keeping unknown exception details out of the web UI.
+- Resume proactive scheduling immediately after a pause/resume cycle.
+
+### Compatibility and release gates
+
+- SQLite remains v7. Rebuild only the bot and new website; keep the existing hardened voice Engine, offline CodeAct worker/broker, shared Telegram Bot API and Ollama unchanged.
+- Existing encrypted bot backups do not include website sessions or audit files; back those up separately. Rollback must preserve post-upgrade business data.
+- CI, image-build/security evidence and production checks are recorded in the PR/Release, not assumed here. Real Telegram Widget login requires BotFather `/setdomain` and manual acceptance. See [the 1.3.0 runbook](docs/release-1.3.0.zh-CN.md).
+
 ## [1.2.2] — 2026-12-11
 
 ### Security

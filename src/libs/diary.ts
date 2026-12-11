@@ -1010,6 +1010,10 @@ export function createDiaryService(overrides: Partial<DiaryDependencies> = {}) {
     diaryCallbacks = callbacks;
   }
 
+  function isDiaryBusy(): boolean {
+    return Boolean(diaryCheckPromise || diaryRetryPromise);
+  }
+
   async function generateDiaryForDate(date: string): Promise<string | null> {
     const result = await attemptDiaryGeneration(date, dependencies, abortController.signal);
     return result.status === "generated" ? result.diary : null;
@@ -1148,6 +1152,7 @@ export function createDiaryService(overrides: Partial<DiaryDependencies> = {}) {
   }
 
   return {
+    isDiaryBusy,
     initDiaryCallbacks,
     generateDiaryForDate,
     retryAndPublishDiary,
@@ -1157,6 +1162,7 @@ export function createDiaryService(overrides: Partial<DiaryDependencies> = {}) {
 }
 
 const defaultDiaryService = createDiaryService();
+export const isDiaryBusy = defaultDiaryService.isDiaryBusy;
 export const initDiaryCallbacks = defaultDiaryService.initDiaryCallbacks;
 export const generateDiaryForDate = defaultDiaryService.generateDiaryForDate;
 export const retryAndPublishDiary = defaultDiaryService.retryAndPublishDiary;

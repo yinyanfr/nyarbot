@@ -595,8 +595,9 @@ export function createProactiveChecker(overrides: Partial<ProactiveDependencies>
    *   actions to the group.
    */
   function startProactiveChecker(callbacks: ProactiveCallbacks): void {
-    if (timer || running) return;
+    if (timer) return;
     stopped = false;
+    if (running) return; // An in-flight check will schedule the next one after resume.
     scheduleNextCheck(callbacks, activity.proactiveCheckIntervalMs);
   }
 

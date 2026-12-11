@@ -2,6 +2,10 @@
 
 ## 环境变量
 
+### 可选管理网站（1.3.0）
+
+默认不开启；`compose.admin.yaml` 为机器人设置 `ADMIN_SOCKET_PATH`、`ADMIN_SOCKET_KEY_FILE` 和 `ADMIN_AUDIT_PATH`，并为网站设置 `WEB_ORIGIN=https://nyar.yinyan.fr`。网站只绑定 `127.0.0.1:20911`，经现有 Nginx 提供 HTTPS；管理员沿用 `TG_ADMIN_UID`。密钥必须独立随机生成，不复用 Bot Token。BotFather `/setdomain`、网站数据目录、会话与审计备份及权限详见[管理网站指南](admin-web.zh-CN.md)。
+
 ### 可选日语语音（1.2.0）
 
 `AIVISSPEECH_URL` 留空默认禁用；Mac GUI 使用 `http://127.0.0.1:10101`。`VOICE_FFMPEG_PATH` 默认 `ffmpeg`，Mac 可设 `/opt/homebrew/bin/ffmpeg`。Docker 最后追加 `compose.voice.yaml`，使用私有 Engine 和镜像内编码器。固定コハク四风格、安装与署名见[语音指南](voice.zh-CN.md)；发布前扫描与回滚见[发布指南](release-1.2.0.zh-CN.md)。

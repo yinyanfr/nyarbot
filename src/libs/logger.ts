@@ -2,6 +2,7 @@ import pino from "pino";
 import { createRequire } from "node:module";
 import type { Api, RawApi } from "grammy";
 import config from "../configs/env.js";
+import { adminLogStream } from "../admin/logs.js";
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -126,6 +127,7 @@ function createLogger(): pino.Logger {
     baseOptions,
     pino.multistream([
       { stream: primaryStream ?? process.stdout },
+      { stream: adminLogStream() },
       { level: "warn", stream: adminDmStream() },
     ]),
   );

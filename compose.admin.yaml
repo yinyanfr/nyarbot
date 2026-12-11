@@ -1,0 +1,47 @@
+# Add after the existing production overlays. No Docker socket or database mount in admin-web.
+services:
+  nyarbot:
+    environment:
+      ADMIN_SOCKET_PATH: /run/nyarbot-admin/admin.sock
+      ADMIN_SOCKET_KEY_FILE: /run/nyarbot-admin/key
+      ADMIN_AUDIT_PATH: /app/data/admin-audit.sqlite
+    volumes:
+      - type: bind
+        source: ./data/admin-runtime
+        target: /run/nyarbot-admin
+        bind:
+          create_host_path: false
+
+  admin-web:
+    image: nyarbot-admin-web:local
+    build:
+      context: ./admin-web
+    restart: unless-stopped
+    init: false
+    environment:
+      WEB_ORIGIN: https://nyar.yinyan.fr
+      ADMIN_SOCKET_PATH: /run/nyarbot-admin/admin.sock
+      ADMIN_SOCKET_KEY_FILE: /run/nyarbot-admin/key
+    ports:
+      - "127.0.0.1:20911:3000"
+    volumes:
+      - type: bind
+        source: ./data/admin-runtime
+        target: /run/nyarbot-admin
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/admin-web
+        target: /app/data
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 96
+    stop_grace_period: 30s
