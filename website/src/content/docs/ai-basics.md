@@ -1,5 +1,5 @@
 ---
-title: 课前 · 语言模型一次调用做了什么？
+title: 语言模型一次调用做了什么？
 description: 从输入、输出和证据讲起，认识大语言模型、训练、推理、token 和上下文窗口。
 ---
 
@@ -38,7 +38,7 @@ description: 从输入、输出和证据讲起，认识大语言模型、训练�
      应用决定是否查资料、发送或停止
 ```
 
-打开[固定版本中的主轮次请求](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L2016-L2061)，先只找 `model`、`system`、`messages`、`tools` 四项：分别对应哪个模型、系统规则、消息内容和可用动作。`generateText` 来自 **AI SDK**，这是程序用来调用模型与处理返回值的 TypeScript 工具包，它本身不是模型。即使暂时看不懂某项内部的代码，也可以继续读。
+打开[主轮次请求](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `generateAiTurn` 中的 `generateText`，先只找 `model`、`system`、`messages`、`tools` 四项：分别对应哪个模型、系统规则、消息内容和可用动作。`generateText` 来自 **AI SDK**，这是程序用来调用模型与处理返回值的 TypeScript 工具包，它本身不是模型。即使暂时看不懂某项内部的代码，也可以继续读。
 
 ## 小练习：哪些问题缺资料？
 
@@ -51,4 +51,4 @@ description: 从输入、输出和证据讲起，认识大语言模型、训练�
 
 </details>
 
-下一章：[跟着一条群消息走到模型，再走回 Telegram](../message-to-reply/)。延伸阅读：[AI SDK 的生成式 AI 基础](https://ai-sdk.dev/docs/foundations/overview)。
+延伸阅读：[AI SDK 的生成式 AI 基础](https://ai-sdk.dev/docs/foundations/overview)。

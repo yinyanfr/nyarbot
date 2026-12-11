@@ -1,5 +1,5 @@
 ---
-title: 05 · MCP、联网搜索与多模态
+title: MCP、联网搜索与多模态
 description: 对比图片输入、Tavily 搜索与 B 站 MCP，区分模型工具和宿主连接协议。
 ---
 
@@ -24,7 +24,7 @@ description: 对比图片输入、Tavily 搜索与 B 站 MCP，区分模型工�
   ← 工具结果交回对话轮次
 ```
 
-[源码：连接和子进程 transport](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/video.ts#L309-L343) · [源码：按平台分派](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/video.ts#L551-L572)
+[源码：连接、子进程 transport 与平台分派](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/video.ts)，定位 `StdioClientTransport` 和 `readVideo`。
 
 ## 同样是外部信息，有三种走法
 
@@ -55,11 +55,11 @@ const transcriptResult = await callBilibiliTool(
 );
 ```
 
-代码用 schema 检查结果，只有来源确认为字幕且文本非空才采用；否则尝试 `get_video_metadata`。**元数据**是关于资源的描述资料，例如标题、简介，它不是字幕。如果只读到简介「入门对焦」，回复可以说「简介显示这是对焦教程，我没取到字幕」，不能编出视频的具体步骤。标注来源既帮助模型组织答案，也让读者知道答案究竟基于什么。[源码：字幕验证和元数据降级](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/video.ts#L447-L494)
+代码用 schema 检查结果，只有来源确认为字幕且文本非空才采用；否则尝试 `get_video_metadata`。**元数据**是关于资源的描述资料，例如标题、简介，它不是字幕。如果只读到简介「入门对焦」，回复可以说「简介显示这是对焦教程，我没取到字幕」，不能编出视频的具体步骤。标注来源既帮助模型组织答案，也让读者知道答案究竟基于什么。[源码：字幕验证和元数据降级](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/video.ts)
 
 ## 动手看
 
-小林追问「两分半时演示了哪个按钮？」已知字幕没取到，返回结果只有标题和简介。判断模型能不能说出按钮名；然后在 [`video.test.ts`](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/video.test.ts#L125-L158) 找到假客户端收到的两个工具名。
+小林追问「两分半时演示了哪个按钮？」已知字幕没取到，返回结果只有标题和简介。判断模型能不能说出按钮名；然后在 [`video.test.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/video.test.ts) 的 `falls back from transcript to metadata` 测试中找到假客户端收到的两个工具名。
 
 <details>
 <summary>参考答案</summary>
@@ -68,4 +68,4 @@ const transcriptResult = await callBilibiliTool(
 
 </details>
 
-下一章：[哪条路径该运行，什么时候该改走另一条？](../routing/) 延伸阅读：[MCP 架构概览](https://modelcontextprotocol.io/docs/learn/architecture)。
+延伸阅读：[MCP 架构概览](https://modelcontextprotocol.io/docs/learn/architecture)。

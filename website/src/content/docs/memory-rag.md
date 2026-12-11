@@ -1,5 +1,5 @@
 ---
-title: 04 · Memory、RAG 与混合检索
+title: Memory、RAG 与混合检索
 description: 沿着一条记忆查询学习先检索再生成、Embedding、余弦相似度、RRF 与降级。
 ---
 
@@ -23,7 +23,7 @@ if (stepNumber === 0 && recallIntent === "explicit") {
 }
 ```
 
-如果同一步同时查记忆和起草发言，应用会丢弃这一批提前写好的回复，让模型下一步先读结果再答。找不到记忆时应说明，而不是编造。[源码：首步选择](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L2036-L2042) · [源码：工具结果与读取预算](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L1350-L1416)
+如果同一步同时查记忆和起草发言，应用会丢弃这一批提前写好的回复，让模型下一步先读结果再答。找不到记忆时应说明，而不是编造。[源码：首步选择、工具结果与读取预算](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `recallIntent` 和 `recallMemory`。
 
 ## 第二步：只在允许的记录里找
 
@@ -56,7 +56,7 @@ for (const list of [lexical, semanticRows]) {
 }
 ```
 
-查询向量的模型请求有 750 毫秒预算；如果等待超时、出错或没有合格向量候选，关键词路径仍可工作。750 毫秒不是整个聊天回合的最长时间。如果两条路线都找不到，工具结果可能是空列表；这只说明目前没找到记录，不证明小林从未说过。回答「我没找到相关记录」比编出一种爱好更符合现有证据。[源码：过滤、预算和排序](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/services/user-memory.ts#L181-L297) · [源码：索引怎样写入](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/services/memory-embeddings.ts#L55-L105)
+查询向量的模型请求有 750 毫秒预算；如果等待超时、出错或没有合格向量候选，关键词路径仍可工作。750 毫秒不是整个聊天回合的最长时间。如果两条路线都找不到，工具结果可能是空列表；这只说明目前没找到记录，不证明小林从未说过。回答「我没找到相关记录」比编出一种爱好更符合现有证据。[源码：过滤、预算和排序](https://github.com/yinyanfr/nyarbot/blob/main/src/services/user-memory.ts) · [源码：索引怎样写入](https://github.com/yinyanfr/nyarbot/blob/main/src/services/memory-embeddings.ts)
 
 ## 动手看
 
@@ -65,12 +65,10 @@ for (const list of [lexical, semanticRows]) {
 <details>
 <summary>参考答案</summary>
 
-小周的记录在排序前就被用户范围过滤，小林的向量查询超时后又没有关键词命中，所以这次不能用检索支持一个确定的爱好结论。程序可继续组织回复，说明没找到记录。[检索测试](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/services/memory-embeddings.test.ts#L36-L108)用假向量验证改写句、字面匹配与用户范围；[工具循环测试](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.test.ts#L292-L370)验证检索结果如何回到模型。两个测试分别查「找对资料」和「先看资料再回话」。
+小周的记录在排序前就被用户范围过滤，小林的向量查询超时后又没有关键词命中，所以这次不能用检索支持一个确定的爱好结论。程序可继续组织回复，说明没找到记录。[检索测试](https://github.com/yinyanfr/nyarbot/blob/main/src/services/memory-embeddings.test.ts)中的 `hybrid finds paraphrases` 用假向量验证改写句、字面匹配与用户范围；[工具循环测试](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.test.ts)中的 `real SDK loop feeds recall results` 验证检索结果如何回到模型。两个测试分别查「找对资料」和「先看资料再回话」。
 
 </details>
 
 延伸阅读：[长久记忆与规则审批](../long-term-rules/)说明行为约定为什么不能混进群友事实检索。
 
 如果要记的不是某个人的偏好，而是跨多天发展的事情或群内特殊词义，见[持续事件与概念](../event-concept-memory/)。它复用检索服务，但使用独立的结构化知识索引，不扩大本章用户记忆的容量和保留期。
-
-下一章：[资料在群外时，怎样读网页、图片和视频？](../mcp/)

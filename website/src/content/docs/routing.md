@@ -1,5 +1,5 @@
 ---
-title: 06 · Routing、Fallback 与运行边界
+title: Routing、Fallback 与运行边界
 description: 用主动探测和模型供应商故障看路由、取消、预算和安全回退。
 ---
 
@@ -7,7 +7,7 @@ description: 用主动探测和模型供应商故障看路由、取消、预算�
 
 ## 先分清「要不要回」「要不要查」「用哪个模型」
 
-被触发时，handler 可用本地信号识别短聊、技术、实时信息等；需要时再走 `classifyMessage()`。分类中「需要搜索」是对后续步骤的约束，和模型供应商选择是不同的问题。[源码：分类模型与结果](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L733-L800)
+被触发时，handler 可用本地信号识别短聊、技术、实时信息等；需要时再走 `classifyMessage()`。分类中「需要搜索」是对后续步骤的约束，和模型供应商选择是不同的问题。[源码：分类模型与结果](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `classifyMessage`。
 
 你可以依次问三个问题：有什么触发信号？回答需要什么证据？哪条调用路径能在可接受的时间内拿到它？不必为每一个简单判断都请求模型。应用先处理能用规则判断的情况，再把仍需语言理解的问题交给模型。
 
@@ -22,7 +22,7 @@ if (stopped || signal.aborted || !shouldProceed) {
 }
 ```
 
-主动回复也可能过时：它原本打算接着聊观星，等待探测时群友已经转去讨论晚饭。代码会比较活动版本（用来判断群状态是否变化的标记）并丢弃过期决定。一次 `true` 只代表值得试，不保证最终发言。[源码：探测和活动版本](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/proactive.ts#L239-L295)
+主动回复也可能过时：它原本打算接着聊观星，等待探测时群友已经转去讨论晚饭。代码会比较活动版本（用来判断群状态是否变化的标记）并丢弃过期决定。一次 `true` 只代表值得试，不保证最终发言。[源码：探测和活动版本](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/proactive.ts)
 
 ## 回退要看失败发生在哪一步
 
@@ -35,7 +35,7 @@ if (params.abortSignal?.aborted || !isDeepseekUnavailableError(error)) throw err
 if (toolContinuation) throw error;
 ```
 
-首选调用的超时预算与调用方的取消信号可以组合。前者限制等待时间，后者说明整项工作不再需要，不能把它当成一次普通失败而启动回退。[源码：回退 middleware](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L631-L665)
+首选调用的超时预算与调用方的取消信号可以组合。前者限制等待时间，后者说明整项工作不再需要，不能把它当成一次普通失败而启动回退。[源码：回退 middleware](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `toolContinuation`。
 
 | 遇到的情况                   | 这类机制解决什么                                                               |
 | ---------------------------- | ------------------------------------------------------------------------------ |
@@ -51,8 +51,6 @@ if (toolContinuation) throw error;
 <details>
 <summary>参考答案</summary>
 
-第一种符合回退条件时可以切换；已取消则结束，带工具历史的续步也不切换供应商。探测对应的是旧对话，群活动变化后旧决定会被丢弃。对照[首步回退与取消测试](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.test.ts#L1489-L1544)和上面的主动探测源码。
+第一种符合回退条件时可以切换；已取消则结束，带工具历史的续步也不切换供应商。探测对应的是旧对话，群活动变化后旧决定会被丢弃。对照[首步回退与取消测试](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.test.ts)中的 `fallback uses Gemini only` 和上面的主动探测源码。
 
 </details>
-
-下一章：[任务没取消，但只做完一半，如何下次接着做？](../diary/)

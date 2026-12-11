@@ -1,5 +1,5 @@
 ---
-title: 01 · Agent、Workflow 与 Harness
+title: Agent、Workflow 与 Harness
 description: 区分模型选择下一步和应用掌控执行边界，用 nyarbot 的单群调度理解 Harness。
 ---
 
@@ -35,7 +35,7 @@ schedulePassiveTurn(turn: ScheduledTurn): void {
 }
 ```
 
-`pendingTurn` 保留最新待处理回合。若已有回合在跑，`dirty` 标记之后还得处理新输入；若空闲，`scheduleDebounce()` 先等一小段安静时间，并保留最大等待约束。这些操作在模型收到请求之前完成。[源码：被动调度](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/group-runtime.ts#L501-L510)
+`pendingTurn` 保留最新待处理回合。若已有回合在跑，`dirty` 标记之后还得处理新输入；若空闲，`scheduleDebounce()` 先等一小段安静时间，并保留最大等待约束。这些操作在模型收到请求之前完成。[源码：被动调度](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/group-runtime.ts)，定位 `schedulePassiveTurn`。
 
 | 时刻                 | 调度器状态                                 | 模型在做什么                               |
 | -------------------- | ------------------------------------------ | ------------------------------------------ |
@@ -46,7 +46,7 @@ schedulePassiveTurn(turn: ScheduledTurn): void {
 
 **防抖（debounce）**就是短时间内先等一等、合并密集的触发。`pendingTurn` 保存的是最新待处理的执行任务，并不意味着应用把每条早一点到达的聊天记录都删除。消息是否登记与任务是否合并是两个问题。
 
-主动回合也先经过 `canRunProactive()`，再占用同一个 `running` 状态，最后在 `finally` 中释放。[源码：主动调度](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/group-runtime.ts#L580-L599) 这个边界决定两个回合会不会抢着向同一个群发言。
+主动回合也先经过 `canRunProactive()`，再占用同一个 `running` 状态，最后在 `finally` 中释放。[源码：主动调度](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/group-runtime.ts) 这个边界决定两个回合会不会抢着向同一个群发言。
 
 ## 模型做的决定也有边界
 
@@ -54,7 +54,7 @@ schedulePassiveTurn(turn: ScheduledTurn): void {
 
 ## 动手看
 
-阅读 [`group-runtime.test.ts` 的 `marks dirty` 测试](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/group-runtime.test.ts#L462-L509)，画出「第一次开始 → 第二条触发到达 → 第一次结束 → 第二次开始」四个节点。第二条到达时，系统应等待模型给一个「排队」的决定吗？如果再来一条合格触发，`pendingTurn` 能同时保存两件待执行任务吗？
+阅读 [`group-runtime.test.ts` 的 `marks dirty` 测试](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/group-runtime.test.ts)，画出「第一次开始 → 第二条触发到达 → 第一次结束 → 第二次开始」四个节点。第二条到达时，系统应等待模型给一个「排队」的决定吗？如果再来一条合格触发，`pendingTurn` 能同时保存两件待执行任务吗？
 
 <details>
 <summary>参考答案</summary>
@@ -63,4 +63,4 @@ schedulePassiveTurn(turn: ScheduledTurn): void {
 
 </details>
 
-下一章：[模型提议查资料时，程序到底收到了什么？](../tool-calling/) 延伸阅读：[Building effective agents](https://www.anthropic.com/research/building-effective-agents) 对 Workflow 与 Agent 的区分。
+延伸阅读：[Building effective agents](https://www.anthropic.com/research/building-effective-agents) 对 Workflow 与 Agent 的区分。

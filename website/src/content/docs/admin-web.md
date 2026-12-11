@@ -5,9 +5,7 @@ description: 从 Telegram 登录到业务编辑和异步任务，学习授权、
 
 机器人记错了小林的喜好。管理员想在网页修正，而普通群友也想登录看看。最容易做的方案是「网页直接连生产数据库，再放一个命令输入框」。为什么 nyarbot 没有这样做？
 
-本章对应 [`v1.3.0`](https://github.com/yinyanfr/nyarbot/tree/v1.3.0)。它新增 React 管理网站，不改变机器人 SQLite v7，也不改变离线 CodeAct。基础章节仍使用原快照。
-
-后续查看器与按钮改进见当前 [操作指南](https://github.com/yinyanfr/nyarbot/blob/main/docs/admin-web.zh-CN.md)及 [main 分支源码](https://github.com/yinyanfr/nyarbot/tree/main/admin-web/src)，不包含在不可移动的 `v1.3.0` 快照中。
+当前操作入口见[管理网站指南](https://github.com/yinyanfr/nyarbot/blob/main/docs/admin-web.zh-CN.md)。本章关注它怎样在不开放任意 SQL、Shell 或 CodeAct 网络的前提下，提供人工控制。
 
 ## 登录不是授权
 
@@ -31,13 +29,13 @@ description: 从 Telegram 登录到业务编辑和异步任务，学习授权、
 
 直接改索引可能让旧向量覆盖新记忆；直接删发布账本可能使系统重复发日记。因此编辑要复用原有修订、撤销、预算与索引版本规则。已发布日记不能删除，修改正文也不自动重发。
 
-还有一个不显眼的边界：**浏览结果的类型也是接口契约**。SQLite 数值 `importance: 3` 若被文本截断函数转成 `"3"`，JSON 编辑器虽然能展示，写入校验却会失败。1.3.0 只截断文本，保留数字和 NULL；回归测试直接拿浏览结果编辑，避免读写两端各自通过、连起来却坏掉。
+还有一个不显眼的边界：**浏览结果的类型也是接口契约**。SQLite 数值 `importance: 3` 若被文本截断函数转成 `"3"`，JSON 编辑器虽然能展示，写入校验却会失败。浏览接口只截断文本，保留数字和 NULL；回归测试直接拿浏览结果编辑，避免读写两端各自通过、连起来却坏掉。
 
 同时打开两个页面怎么办？提交必须带修订标识。若机器人或另一个页面先修改了数据，后提交者得到冲突，应重新加载对照，而不是悄悄覆盖。
 
 ### 让数据可读，不改变数据权威
 
-后续界面把用户与记忆拆成独立查看器：用户详情内分页展示个人记忆，记忆列表按「昵称（UID）」选择所属用户。显示昵称方便人阅读，服务端仍按 UID 精确过滤，避免同名用户或 `101`／`1010` 混在一起。
+用户与记忆使用独立查看器：用户详情内分页展示个人记忆，记忆列表按「昵称（UID）」选择所属用户。显示昵称方便人阅读，服务端仍按 UID 精确过滤，避免同名用户或 `101`／`1010` 混在一起。
 
 事件与概念使用统一业务列表；正文、修订历史和向量索引状态汇入详情。它们不是重复数据：正文表达当前知识，修订记录变化，索引服务检索。中文表格替代直接展示 JSON，不意味着可以绕过原有 JSON 编辑、修订和冲突校验。
 
@@ -51,19 +49,19 @@ description: 从 Telegram 登录到业务编辑和异步任务，学习授权、
 
 日期同样属于副作用边界。先选 12 月 1 日预览，再打开补发，若控件为空却残留旧状态，就会发错日期。这里每次打开清空日期、控件受状态控制，提交只使用当前显示值。测试不仅看「按钮能点」，还核对实际请求的日期。
 
-后续按钮进一步区分「配置日记补发」和「确认补生成并发布」：前者只打开窗口，后者在输入「确认」后才创建任务。备份明确写成「创建并私信备份」，诊断明确标为只读。语音预听虽不发群消息，仍占共享冷却；日记预览虽不发布，仍调用模型。**效果说明要涵盖资源占用和真实交付，不能仅用一个“运行”概括。**
+操作按钮区分「配置日记补发」和「确认补生成并发布」：前者只打开窗口，后者在输入「确认」后才创建任务。备份明确写成「创建并私信备份」，诊断明确标为只读。语音预听虽不发群消息，仍占共享冷却；日记预览虽不发布，仍调用模型。**效果说明要涵盖资源占用和真实交付，不能仅用一个“运行”概括。**
 
 ## 可诊断，但不泄露
 
 「语义索引未启用」是程序控制的安全原因，可以向管理员展示；服务商异常可能带 URL、凭据或聊天正文，不能原样返回网页。
 
-因此任务失败保留 ID，受控错误显示安全原因，未知错误只显示「内部服务错误」，原始异常留在机器人结构化日志。网页日志只提供有限、脱敏的消息摘要，不包含结构化载荷或堆栈。排障时用 ID 关联，而不是把一切信息搬到浏览器。
+因此任务失败保留 ID，受控错误显示安全原因，未知错误只显示「内部服务错误」，原始异常留在机器人结构化日志。「运行日志」独立展示有限的脱敏消息，只有已知压缩告警能展开经过白名单和大小限制的诊断字段，不开放任意载荷、堆栈或证据原话。筛选只覆盖最新 100 条，内存窗口重启清空；排障时还要结合持久化诊断，不能把网页窗口当完整历史。
 
 ## 发布也是一次受控副作用
 
-本版只重建机器人并新增网站，不重启共享 Bot API、Engine、Ollama 或 broker，不给 CodeAct 开网。发布前用 SQLite backup API 快照并校验；合并后等 CI 通过再部署准确提交，网站只监听 loopback，经 Nginx 提供 HTTPS。
+发布前用 SQLite backup API 快照并校验，CI 通过后部署准确提交；网站只监听 loopback，经 Nginx 提供 HTTPS。只替换本次需要更新的应用服务，不因更新管理界面而重启共享 Bot API、Engine、Ollama 或 broker，更不能给 CodeAct 开网。
 
-应用回滚不等于数据库倒带。回旧镜像时应保留升级后写入的 v7 业务数据，也保留独立的网站会话和审计库。机器人每日加密备份只含机器人数据库，不自动包含后两者。完整步骤见[发布指南](https://github.com/yinyanfr/nyarbot/blob/v1.3.0/docs/release-1.3.0.zh-CN.md)。
+应用回滚不等于数据库倒带。应用镜像与当前数据库兼容时，回旧镜像仍应保留后续写入的业务数据，也保留独立的网站会话和审计库；不兼容的结构变化则需要专门的迁移与恢复方案，不能盲目覆盖。机器人每日加密备份只含机器人数据库，不自动包含后两者。操作边界见[管理网站指南](https://github.com/yinyanfr/nyarbot/blob/main/docs/admin-web.zh-CN.md)。
 
 ## 纸上练习
 
@@ -78,12 +76,12 @@ description: 从 Telegram 登录到业务编辑和异步任务，学习授权、
 
 ## 沿源码验证
 
-- [`admin-web/server/app.mjs`](https://github.com/yinyanfr/nyarbot/blob/v1.3.0/admin-web/server/app.mjs)：登录、会话、CSRF 与权限。
-- [`src/admin/server.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.3.0/src/admin/server.ts)：RPC、异步任务与安全失败原因。
-- [`src/admin/mutations.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.3.0/src/admin/mutations.ts)：业务白名单与冲突校验。
-- [`admin-web/e2e/web.spec.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.3.0/admin-web/e2e/web.spec.ts)：普通用户不取管理数据、日期显示与请求一致。
+- [`admin-web/server/app.mjs`](https://github.com/yinyanfr/nyarbot/blob/main/admin-web/server/app.mjs)：登录、会话、CSRF 与权限。
+- [`src/admin/server.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/admin/server.ts)：RPC、异步任务与安全失败原因。
+- [`src/admin/mutations.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/admin/mutations.ts)：业务白名单与冲突校验。
+- [`admin-web/e2e/web.spec.ts`](https://github.com/yinyanfr/nyarbot/blob/main/admin-web/e2e/web.spec.ts)：普通用户不取管理数据、日期显示与请求一致。
 
-在独立练习副本 checkout `v1.3.0`，使用根项目 Node 24.19.0 编译并测试机器人管理接口；网站按其 CI 使用 Node 26.15.0：
+在当前主线的独立练习副本中，使用根项目 CI 的 Node 环境编译并测试机器人管理接口；网站使用其 CI 的 Node 环境，具体要求见[源码地图](../source-map/)：
 
 ```sh
 npm ci

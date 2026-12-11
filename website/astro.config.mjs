@@ -1,5 +1,6 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
+import { sidebar } from "./src/course.mjs";
 
 export default defineConfig({
   site: "https://yinyanfr.github.io",
@@ -14,19 +15,7 @@ export default defineConfig({
       },
       disable404Route: true,
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/yinyanfr/nyarbot" }],
-      sidebar: [
-        { label: "入门：模型与应用", items: ["ai-basics", "message-to-reply"] },
-        {
-          label: "核心概念",
-          items: ["agent-harness", "tool-calling", "context", "memory-rag", "mcp"],
-        },
-        {
-          label: "进阶：连续性、约定与执行边界",
-          items: ["event-concept-memory", "long-term-rules", "codeact"],
-        },
-        { label: "从能跑到可靠", items: ["routing", "diary", "voice", "admin-web", "capstone"] },
-        { label: "查阅", items: ["glossary", "source-map"] },
-      ],
+      sidebar,
     }),
   ],
 });

@@ -5,12 +5,6 @@ description: 从一句晚安学习工具意图、外部副作用、取消、冷�
 
 小林说「晚安」，机器人先回中文文字，再附一句短日语。看似只是调用 TTS，实际要解决：模型决定说话时是否就该合成？新消息来了还能发旧语音吗？发送失败能不能把台词记为已经说过？
 
-本章对应 [`v1.2.0`](https://github.com/yinyanfr/nyarbot/tree/v1.2.0)。基础章节仍使用各自固定快照，不混用行号。
-
-发布检查发现 1.2.0 完整机器人镜像有 5 Critical／65 High，因此暂停部署。1.2.1 安全跟进改用 Debian 13，并将构建所需 npm／npx／Yarn 留在构建阶段，只把 Node 与应用复制进运行镜像。功能测试通过不等于镜像可发布；实际扫描、CI 与部署状态见对应 PR／Release。
-
-1.2.2 又将 Engine 更新为固定 1.3.1 的加固派生镜像，清理编译器／头文件和构建缓存，并显式覆盖旧 NLTK。大量扫描告警可能来自开发头文件与内核源码 CVE 的关联，但不能因此忽略真正的 Python 漏洞。覆盖依赖约束必须披露兼容性边界：此镜像仅验收日语合成，不是上游完整英文前端的替代品。
-
 ## 把选择和副作用拆开
 
 ```text
@@ -62,11 +56,11 @@ Engine 只收到日语台词，不收到群历史、Token 或数据库。字符�
 
 ## 沿源码验证
 
-- [`src/libs/voice.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.2.0/src/libs/voice.ts)：授权、预算、合成、编码与取消。
-- [`src/handlers/reply-and-track.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.2.0/src/handlers/reply-and-track.ts)：已知问候与交付。
-- [`src/libs/proactive.ts`](https://github.com/yinyanfr/nyarbot/blob/v1.2.0/src/libs/proactive.ts)：主动轮过期检查。
+- [`src/libs/voice.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/voice.ts)：授权、预算、合成、编码与取消。
+- [`src/handlers/reply-and-track.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/handlers/reply-and-track.ts)：已知问候与交付。
+- [`src/libs/proactive.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/proactive.ts)：主动轮过期检查。
 
-在独立练习副本 checkout `v1.2.0`、`npm ci` 后运行：
+在当前主线的独立练习副本中，先 `npm ci`，再运行：
 
 ```sh
 npm run build
@@ -75,4 +69,4 @@ node --import=./dist/test-setup.js --test \
 python3 -B -m unittest discover -s tools -p 'test_install_kohaku.py'
 ```
 
-默认测试模拟 Engine，不发 Telegram、不下载模型。真实合成、翻译和 Telegram 播放是另一层验收。部署、模型校验与 **AivisSpeech: コハク** 署名要求见[操作指南](https://github.com/yinyanfr/nyarbot/blob/v1.2.0/docs/voice.zh-CN.md)及[发布回滚](https://github.com/yinyanfr/nyarbot/blob/v1.2.0/docs/release-1.2.0.zh-CN.md)。
+默认测试模拟 Engine，不发 Telegram、不下载模型。真实合成、翻译和 Telegram 播放是另一层验收。部署、模型校验与 **AivisSpeech: コハク** 署名要求见[操作指南](https://github.com/yinyanfr/nyarbot/blob/main/docs/voice.zh-CN.md)。

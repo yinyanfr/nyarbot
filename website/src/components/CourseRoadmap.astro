@@ -1,0 +1,36 @@
+---
+import { getCollection } from "astro:content";
+import { course, reference } from "../course.mjs";
+
+const docs = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data]));
+const groups = [...course, { ...reference, description: "遇到生词或准备运行测试时，随时回来查阅。" }];
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+
+{
+  groups.map((group) => (
+    <section class="course-stage" aria-label={group.label}>
+      <p class="stage-title"><strong>{group.label}</strong></p>
+      <p>{group.description}</p>
+      <ul>
+        {group.items.map((slug) => {
+          const doc = docs.get(slug);
+          if (!doc) throw new Error(`课程目录中的文章不存在：${slug}`);
+          return <li><a href={`${base}/${slug}/`}>{doc.title}</a></li>;
+        })}
+      </ul>
+    </section>
+  ))
+}
+
+<style>
+  .course-stage {
+    border-inline-start: 3px solid var(--sl-color-gray-5);
+    padding-inline-start: 1.25rem;
+    margin-block: 1.5rem;
+  }
+  .stage-title {
+    color: var(--sl-color-white);
+    font-size: 1.125rem;
+  }
+</style>

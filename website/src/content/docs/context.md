@@ -1,5 +1,5 @@
 ---
-title: 03 · Context Engineering
+title: Context Engineering
 description: 看稳定系统提示、近期事件、动态尾部与压缩摘要如何组成一次模型输入。
 ---
 
@@ -9,22 +9,23 @@ description: 看稳定系统提示、近期事件、动态尾部与压缩摘要�
 
 「提示」常让人想到一句命令；实际请求可以同时带规则、问题、历史、图片和工具结果。在 nyarbot 中，系统提示单独传入；会话资料和当前问题等内容由应用组织进本轮消息。先按内容来源拆开看：
 
-| 输入                         | 责任                                                               |
-| ---------------------------- | ------------------------------------------------------------------ |
-| `buildSystemPrompt()`        | 放稳定的人设和行为规则。                                           |
-| `buildSessionContextBlock()` | 组织会话摘要、近期历史和当前用户资料。会话数据要按不可信材料处理。 |
-| 预取结果和本轮消息           | 提供实际问题、搜索或媒体线索。                                     |
-| `buildLateBindingPrompt()`   | 临近调用再绑定当前时间、触发状态、工具可用性等动态信息。           |
+| 输入                         | 责任                                                                 |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `buildSystemPrompt()`        | 放稳定的人设和行为规则。                                             |
+| `buildSessionContextBlock()` | 组织会话摘要、近期历史和当前用户资料。会话数据要按不可信材料处理。   |
+| 共享知识与预取结果           | 活跃事件短目录、精确命中概念，以及搜索或媒体线索，均作为不可信资料。 |
+| 本轮消息与附件目录           | 提供实际问题及本轮允许按需读取的真实 Telegram 附件引用。             |
+| `buildLateBindingPrompt()`   | 临近调用再绑定当前时间、触发状态、工具可用性等动态信息。             |
 
 比如系统规则是「没有证据就说不知道」，近期消息让模型知道正在聊观星，本轮问题是「那上次呢」，动态状态则可能写「本轮不能搜索网页」。最近消息可以帮助确定查询方向，但它不等于「上次发生了什么」的答案。若这一轮刚执行过记忆工具，其返回的记录会成为后续步骤的新材料。应用无需把每条旧记忆固定放进所有请求。
 
-```ts title="src/libs/ai.ts"
+```ts title="src/libs/ai.ts（promptText）"
 const promptText = systemHint
-  ? `${sessionContext}\n\n${prefetchedContextBlock}\n\n${systemHint}\n\n${userMessage}\n\n${lateBinding}`
-  : `${sessionContext}\n\n${prefetchedContextBlock}\n\n${userMessage}\n\n${lateBinding}`;
+  ? `${sessionContext}\n\n${knowledgeContext}\n\n${prefetchedContextBlock}\n\n${systemHint}\n\n${userMessage}\n\n${lateBinding}${attachmentContext}`
+  : `${sessionContext}\n\n${knowledgeContext}\n\n${prefetchedContextBlock}\n\n${userMessage}\n\n${lateBinding}${attachmentContext}`;
 ```
 
-这是本轮用户消息的文本组织方式，系统提示另行传入。需要联网或遇到链接时，后面还会按条件加入约束。[源码：上下文组装及搜索约束](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/ai.ts#L1251-L1293)
+这是本轮用户消息的文本组织方式，系统提示另行传入。需要联网或遇到链接时，后面还会按条件加入约束。[源码：上下文组装及搜索约束](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `promptText`。
 
 ## 能看到的材料，哪些可以当指令？
 
@@ -36,19 +37,17 @@ const promptText = systemHint
 
 ## 旧历史变长怎么办？
 
-**Compaction（上下文压缩）**把较旧事件汇总成短摘要，保留近期原始事件供后续轮次使用。比如五十条旧消息可以缩成「群友讨论了观星安排，具体集合时间尚未决定」：省空间，也可能失去有用细节。runtime 用 SQLite 保存摘要和**游标**（摘要覆盖到哪条事件）。进程内环形缓冲区便于快速读近期消息；缓冲区装满后旧项让位，重启后的上下文恢复则依赖已持久化的事件。压缩的目的是管理模型输入，不能据此推断原文已经删除，也不能把摘要当用户长期记忆或最终日记。[源码：`maybeCompact()`](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/group-runtime.ts#L602-L699)
+**Compaction（上下文压缩）**把较旧事件汇总成短摘要，保留近期原始事件供后续轮次使用。比如五十条旧消息可以缩成「群友讨论了观星安排，具体集合时间尚未决定」：省空间，也可能失去有用细节。runtime 用 SQLite 保存摘要和**游标**（摘要覆盖到哪条事件）。进程内环形缓冲区便于快速读近期消息；缓冲区装满后旧项让位，重启后的上下文恢复则依赖已持久化的事件。压缩的目的是管理模型输入，不能据此推断原文已经删除，也不能把摘要当用户长期记忆或最终日记。[源码：`maybeCompact()`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/group-runtime.ts)
 
 ## 动手看
 
-延伸阅读：[持续事件与概念](../event-concept-memory/)把活跃背景拆成短目录和按需详情，并用程序保留旧摘要的待跟进事项与概念；本章固定旧快照不包含该功能。
+延伸阅读：[持续事件与概念](../event-concept-memory/)把活跃背景拆成短目录和按需详情，并用程序保留旧摘要的待跟进事项与概念；[规则审批](../long-term-rules/)说明已授权行为规则为什么另用独立系统上下文。
 
 把这几项分组：「现在是周五」「小林刚说改时间」「小林问几点集合」「工具返回群公告写着七点」「找不到证据就承认不知道」。哪项可复用为稳定系统规则？哪两项来源不同却都属于外来资料？
 
 <details>
 <summary>参考答案</summary>
 
-「找不到证据就承认不知道」是稳定规则；当前时间是动态状态；小林的问题是本轮要处理的消息。近期聊天和工具取回的公告分别来自群聊与外部工具，都是资料，不能改写应用规则。对照 [`system-prompt.test.ts`](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/libs/system-prompt.test.ts#L32-L51)，看代码如何过滤可疑内容、转义资料里的特殊字符。
+「找不到证据就承认不知道」是稳定规则；当前时间是动态状态；小林的问题是本轮要处理的消息。近期聊天和工具取回的公告分别来自群聊与外部工具，都是资料，不能改写应用规则。对照 [`system-prompt.test.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/system-prompt.test.ts)，看代码如何过滤可疑内容、转义资料里的特殊字符。
 
 </details>
-
-下一章：[当前上下文找不到小林的旧爱好时，到哪里查？](../memory-rag/)

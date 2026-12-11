@@ -1,5 +1,5 @@
 ---
-title: 00 · 一条消息如何变成回复
+title: 一条消息如何变成回复
 description: 从 Telegram Update 到模型工具再到 Telegram 投递，一次走完 nyarbot 的被动回复链路。
 ---
 
@@ -43,7 +43,7 @@ dependencies.runtime.schedulePassiveTurn({
 });
 ```
 
-`execute` 里的 `abortSignal` 来自 runtime；把它沿调用链传下去，调度层才有办法中止已经开始的工作。见[任务入队源码](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/handlers/index.ts#L1898-L1928)和[最终发送路径](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/handlers/index.ts#L1048-L1080)。
+`execute` 里的 `abortSignal` 来自 runtime；把它沿调用链传下去，调度层才有办法中止已经开始的工作。在 [handler 源码](https://github.com/yinyanfr/nyarbot/blob/main/src/handlers/index.ts)中搜索 `schedulePassiveTurn` 和 `sendAiMessages`，分别追踪任务入队与最终发送。
 
 ## 第三步：模型决定做什么，程序负责投递
 
@@ -57,7 +57,7 @@ dependencies.runtime.schedulePassiveTurn({
 
 ## 动手看
 
-打开 [`index.test.ts` 的去重测试](https://github.com/yinyanfr/nyarbot/blob/2433deab6c72ea1ccc44b39c22887badfd638fa1/src/handlers/index.test.ts#L281-L303)。测试用 `fixture({ duplicate: true })` 模拟已经被判为重复的更新。先预测 `ingested.length` 的值：它记录被交给 runtime 登记的次数。还能不能断言 handler 完全没做任何事？
+打开 [`index.test.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/handlers/index.test.ts) 的 `deduplicates before user/runtime work` 测试。测试用 `fixture({ duplicate: true })` 模拟已经被判为重复的更新。先预测 `ingested.length` 的值：它记录被交给 runtime 登记的次数。还能不能断言 handler 完全没做任何事？
 
 <details>
 <summary>参考答案</summary>
@@ -65,5 +65,3 @@ dependencies.runtime.schedulePassiveTurn({
 `ingested.length` 是 `0`，所以没有重复登记；测试里 `activities()` 和 `releases()` 各是 `1`，说明活动登记和释放照常发生。这个测试只证明已判为重复时的分支行为，不证明底层怎样识别重复。想亲手验证，可按[练习命令](../source-map/)运行 `dist/handlers/index.test.js`。
 
 </details>
-
-下一章：[两条消息抢着让机器人回话时，谁管顺序？](../agent-harness/)
