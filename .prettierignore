@@ -4,3 +4,8 @@ node_modules/
 .agents/
 package-lock.json
 src/services/serviceAccountKey.json
+admin-web/dist/
+admin-web/node_modules/
+admin-web/package-lock.json
+admin-web/test-results/
+admin-web/playwright-report/

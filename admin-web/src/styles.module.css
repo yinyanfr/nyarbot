@@ -1,0 +1,264 @@
+:global(*) {
+  box-sizing: border-box;
+}
+:global(body) {
+  margin: 0;
+}
+:global(button),
+:global(input),
+:global(textarea) {
+  font: inherit;
+}
+.root {
+  --surface: #fff;
+  --ground: #f4f6f5;
+  --ink: #243e35;
+  min-height: 100vh;
+  color: var(--ink);
+  background: var(--ground);
+}
+.dark {
+  --surface: #17201d;
+  --ground: #101714;
+  --ink: #d5e3dc;
+}
+.workspace {
+  min-height: 100vh;
+  background: var(--ground);
+}
+.sidebar {
+  border-right: 1px solid #879c8e26;
+  background: var(--surface) !important;
+  position: sticky !important;
+  top: 0;
+  height: 100vh;
+}
+.sidebar :global(.ant-menu) {
+  background: transparent;
+  border-inline-end: none !important;
+  padding: 8px;
+}
+.brand {
+  height: 100px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  overflow: hidden;
+}
+.miniMark,
+.brandMark {
+  color: #fff;
+  background: #47786b;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+.miniMark {
+  height: 40px;
+  width: 40px;
+  font-size: 23px;
+}
+.brandText {
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: 3px;
+}
+.brandText span {
+  display: block;
+  font-size: 8px;
+  letter-spacing: 1.8px;
+  font-weight: 500;
+  margin-top: 3px;
+}
+.sideFoot {
+  position: absolute;
+  bottom: 24px;
+  left: 22px;
+}
+.header {
+  height: 76px;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 36px;
+  border-bottom: 1px solid #879c8e26;
+}
+.content {
+  padding: 36px;
+  background: var(--ground);
+  min-width: 0;
+}
+.full {
+  width: 100%;
+}
+.pageHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+.pageHeading :global(h2) {
+  margin-top: 6px;
+  margin-bottom: 8px;
+  letter-spacing: -0.8px;
+}
+.footer {
+  color: #87978e;
+  font-size: 11px;
+  margin-top: 40px;
+  padding-bottom: 16px;
+}
+.themeSwitch {
+  position: fixed;
+  bottom: 18px;
+  right: 20px;
+  z-index: 1100;
+}
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 10% 20%, #47786b16, transparent 60%), var(--ground);
+}
+.loginCard {
+  width: min(100%, 480px);
+  text-align: center;
+  padding: 30px 16px;
+  border: 1px solid #879c8e26;
+  box-shadow: 0 30px 100px #1f49330b;
+}
+.brandMark {
+  width: 64px;
+  height: 64px;
+  font-size: 36px;
+  margin: 0 auto 28px;
+  border-radius: 20px;
+  transform: rotate(-5deg);
+}
+.widget {
+  min-height: 72px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 26px;
+}
+.loginHint {
+  margin-top: 30px;
+  font-size: 12px;
+}
+.loading {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+}
+.chart {
+  height: 310px;
+  width: 100%;
+}
+.toolbar {
+  margin: 18px 0;
+}
+.cell {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code,
+.detailText {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.8;
+  max-height: 440px;
+  overflow: auto;
+}
+.jsonEditor {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+}
+.relation {
+  margin-top: 12px;
+}
+.actionCard {
+  height: 100%;
+}
+.actionCard :global(.ant-card-body) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 155px;
+}
+.actionCard :global(.ant-typography) {
+  flex: 1;
+}
+.logWindow {
+  height: 360px;
+  overflow: auto;
+  background: #15201b;
+  border-radius: 10px;
+  color: #c7d9ce;
+  padding: 20px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 2;
+}
+.logWindow > div {
+  overflow-wrap: anywhere;
+}
+.logWindow span:first-child {
+  color: #829c8c;
+}
+.logWarn {
+  color: #e6bb78;
+}
+.previewImage {
+  display: block;
+  max-width: 100%;
+  max-height: 600px;
+  object-fit: contain;
+}
+@media (max-width: 991px) {
+  .brand {
+    padding: 12px;
+  }
+  .brandText,
+  .sideFoot {
+    display: none;
+  }
+  .header {
+    padding: 0 20px;
+  }
+  .content {
+    padding: 24px 18px;
+  }
+}
+@media (max-width: 600px) {
+  .header {
+    padding: 0 12px;
+    height: 64px;
+  }
+  .userName {
+    display: none;
+  }
+  .content {
+    padding: 20px 12px;
+  }
+  .pageHeading {
+    align-items: flex-start;
+  }
+  .pageHeading :global(h2) {
+    font-size: 24px;
+  }
+  .loginCard {
+    padding: 18px 0;
+  }
+}

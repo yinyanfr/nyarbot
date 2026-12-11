@@ -1,0 +1,519 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Descriptions,
+  Drawer,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import { EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { api, pretty } from "./api";
+import styles from "./styles.module.css";
+
+interface Column {
+  name: string;
+  type: string;
+  pk: number;
+}
+interface ForeignKey {
+  table: string;
+  from: string;
+  to: string;
+}
+interface TableInfo {
+  name: string;
+  count: number;
+  writable: boolean;
+  columns: Column[];
+  foreignKeys: ForeignKey[];
+}
+interface DataRow {
+  data: Record<string, unknown>;
+  revision: string;
+}
+interface Page {
+  rows: DataRow[];
+  columns: Column[];
+  total: number;
+  writable: boolean;
+}
+const names: Record<string, string> = {
+  users: "用户",
+  user_memory_records: "用户记忆",
+  diary: "日记正文",
+  diary_observations: "结构化观察",
+  diary_generation_records: "生成记录",
+  diary_publications: "发布记录",
+  knowledge_records: "事件与概念",
+  knowledge_revisions: "知识修订",
+  bot_rules: "长期规则",
+  runtime_events: "运行事件",
+  runtime_turns: "AI 轮次",
+  runtime_group: "群上下文",
+  group_messages: "群消息",
+};
+const groups: Record<string, string[]> = {
+  users: ["users", "user_memory_records"],
+  diary: [
+    "diary",
+    "diary_observations",
+    "diary_generation_records",
+    "diary_publications",
+    "diary_notification_deliveries",
+  ],
+  knowledge: ["knowledge_records", "knowledge_revisions", "knowledge_embeddings"],
+  rules: ["bot_rules"],
+};
+const templates: Record<string, Record<string, unknown>> = {
+  users: { uid: "", nickname: "", timezone: "Asia/Shanghai" },
+  user_memory_records: {
+    uid: "",
+    content: "",
+    kind: "background",
+    importance: 2,
+    confidence: "fact",
+  },
+  diary: {
+    date: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date()),
+    content: "",
+  },
+  diary_observations: { event: "", confidence: "fact", salience: 3 },
+  bot_rules: { content: "", reason: "", category: "general" },
+  knowledge_records: {
+    id: null,
+    version: null,
+    kind: "concept",
+    title: "",
+    summary: "",
+    keywords: [],
+    confidence: "fact",
+    evidence: [{ eventId: "", quote: "" }],
+    scope: "",
+    aliases: [],
+    status: "active",
+  },
+};
+function draftFor(table: string, row?: Record<string, unknown>) {
+  if (!row) return templates[table] ?? {};
+  if (table === "users")
+    return { uid: row.uid, nickname: row.nickname, timezone: row.timezone ?? "Asia/Shanghai" };
+  if (table === "user_memory_records")
+    return {
+      uid: row.subject_uid,
+      content: row.content,
+      kind: row.kind === "legacy" ? "background" : row.kind,
+      importance: row.importance,
+      confidence: row.confidence,
+    };
+  if (table === "diary") return { date: row.date, content: row.generated_diary ?? "" };
+  if (table === "diary_observations") {
+    const value = JSON.parse(String(row.source_json));
+    return Object.fromEntries(
+      [
+        "event",
+        "occurredAt",
+        "subjectUid",
+        "subjectName",
+        "subjectUsername",
+        "exactQuote",
+        "immediateReaction",
+        "interpretation",
+        "unsaidThought",
+        "unresolvedQuestion",
+        "confidence",
+        "salience",
+        "tags",
+      ]
+        .filter((key) => value[key] !== undefined)
+        .map((key) => [key, value[key]]),
+    );
+  }
+  if (table === "knowledge_records") {
+    const value = JSON.parse(String(row.document_json));
+    const common = {
+      id: value.id,
+      version: value.version,
+      kind: value.kind,
+      title: value.title,
+      summary: value.summary,
+      keywords: value.keywords,
+      confidence: value.confidence,
+      status: value.status,
+      evidence: value.evidence.slice(0, 3).map((ref: { eventId: string; quote: string }) => ({
+        eventId: ref.eventId,
+        quote: ref.quote,
+      })),
+    };
+    return value.kind === "concept"
+      ? { ...common, scope: value.scope, aliases: value.aliases }
+      : {
+          ...common,
+          category: value.category,
+          subjectUid: value.subjectUid,
+          participants: value.participants,
+          startedAt: value.startedAt === null ? null : new Date(value.startedAt).toISOString(),
+          progress: value.progress.at(-1)?.text ?? value.summary,
+          resolution: value.resolution,
+        };
+  }
+  if (table === "bot_rules")
+    return { content: row.content, reason: row.reason, category: row.category };
+  return {};
+}
+function cell(value: unknown) {
+  if (value === null) return <Typography.Text type="secondary">NULL</Typography.Text>;
+  const text = typeof value === "string" ? value : String(value);
+  return (
+    <span title={text.slice(0, 500)} className={styles.cell}>
+      {text}
+    </span>
+  );
+}
+
+export function DataBrowser({ group }: { group?: string }) {
+  const [params, setParams] = useSearchParams();
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState("");
+  const [direction, setDirection] = useState("desc");
+  const [selected, setSelected] = useState<DataRow>();
+  const [editing, setEditing] = useState<{ action: string; row?: DataRow }>();
+  const [editor, setEditor] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [saving, setSaving] = useState(false);
+  const tables = useQuery({
+    queryKey: ["tables"],
+    queryFn: () => api<TableInfo[]>("admin/tables"),
+  });
+  const available = (tables.data ?? []).filter(
+    (item) => !group || groups[group]?.includes(item.name),
+  );
+  const table =
+    (tables.data ?? []).find((item) => item.name === params.get("table")) ?? available[0];
+  const field = params.get("field") ?? "";
+  const relationSearch = params.get("search");
+  const query = new URLSearchParams({
+    table: table?.name ?? "",
+    page: String(page),
+    size: "25",
+    search: relationSearch ?? search,
+    sort,
+    direction,
+    field,
+  });
+  const data = useQuery({
+    queryKey: ["rows", query.toString()],
+    queryFn: () => api<Page>(`admin/browse?${query}`),
+    enabled: Boolean(table),
+  });
+  const openEdit = (action: string, row?: DataRow) => {
+    try {
+      setEditor(
+        pretty(
+          action === "delete" || ["approve", "reject"].includes(action)
+            ? {}
+            : draftFor(table!.name, row?.data),
+        ),
+      );
+      setEditing({ action, row });
+      setConfirm("");
+    } catch {
+      message.error("记录结构无效或过大，请先核对原始数据");
+    }
+  };
+  async function save() {
+    if (!editing || !table) return;
+    setSaving(true);
+    try {
+      const key = Object.fromEntries(
+        table.columns.filter((c) => c.pk).map((c) => [c.name, editing.row?.data[c.name]]),
+      );
+      const result = await api<{ warning?: string }>("admin/mutate", {
+        table: table.name,
+        action: editing.action,
+        key,
+        revision: editing.row?.revision ?? "",
+        data: JSON.parse(editor),
+        confirm,
+      });
+      message.success(result.warning ?? "操作已完成");
+      setEditing(undefined);
+      setSelected(undefined);
+      await queryClient.invalidateQueries({ queryKey: ["rows"] });
+      await queryClient.invalidateQueries({ queryKey: ["tables"] });
+    } catch (error) {
+      message.error((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <Space orientation="vertical" size={20} className={styles.full}>
+      <div className={styles.pageHeading}>
+        <div>
+          <Typography.Text type="secondary">DATA EXPLORER</Typography.Text>
+          <Typography.Title level={2}>
+            {group
+              ? {
+                  users: "用户与记忆",
+                  diary: "日记档案",
+                  knowledge: "共同知识",
+                  rules: "长期规则",
+                }[group]
+              : "数据库浏览器"}
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            业务数据安全编辑，内部运行表只读。点击记录查看详情与关联。
+          </Typography.Text>
+        </div>
+        <Button
+          icon={<ReloadOutlined />}
+          onClick={() => {
+            data.refetch();
+            tables.refetch();
+          }}
+        >
+          刷新
+        </Button>
+      </div>
+      {tables.isError && <Alert type="error" title={tables.error.message} />}
+      <Card>
+        <Space wrap className={styles.toolbar}>
+          <Select
+            aria-label="数据表"
+            style={{ minWidth: 240 }}
+            value={table?.name}
+            showSearch
+            options={available.map((item) => ({
+              value: item.name,
+              label: `${names[item.name] ?? item.name} · ${item.count}`,
+            }))}
+            onChange={(name) => {
+              setParams({ table: name });
+              setPage(1);
+              setSearch("");
+              setSearchInput("");
+              setSort("");
+              setSelected(undefined);
+            }}
+          />
+          <Input.Search
+            aria-label="搜索记录"
+            placeholder="搜索文本字段…"
+            value={relationSearch ?? searchInput}
+            onChange={(event) => {
+              setParams({ table: table!.name });
+              setSearchInput(event.target.value);
+            }}
+            onSearch={() => {
+              setSearch(searchInput);
+              setPage(1);
+            }}
+            allowClear
+            style={{ width: 280 }}
+          />
+          <Tag color={table?.writable ? "green" : "default"}>
+            {table?.writable ? "业务 CRUD" : "只读"}
+          </Tag>
+          {table?.writable && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => openEdit("create")}>
+              新增
+            </Button>
+          )}
+        </Space>
+        {data.isError && <Alert type="error" title={data.error.message} showIcon />}
+        <Table<DataRow>
+          size="middle"
+          loading={data.isFetching}
+          dataSource={data.data?.rows ?? []}
+          rowKey={(row) => row.revision}
+          scroll={{ x: "max-content" }}
+          pagination={{
+            current: page,
+            pageSize: 25,
+            total: data.data?.total ?? 0,
+            showSizeChanger: false,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: setPage,
+          }}
+          onChange={(_pagination, _filters, sorter) => {
+            if (!Array.isArray(sorter) && sorter.field) {
+              setSort(String(sorter.field));
+              setDirection(sorter.order === "ascend" ? "asc" : "desc");
+            }
+          }}
+          columns={[
+            {
+              title: "操作",
+              key: "actions",
+              fixed: "left",
+              width: 100,
+              render: (_, row) => (
+                <Space>
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="查看详情"
+                    icon={<EyeOutlined />}
+                    onClick={() => setSelected(row)}
+                  />
+                  {table?.writable && (
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label="编辑记录"
+                      icon={<EditOutlined />}
+                      onClick={() => openEdit("update", row)}
+                    />
+                  )}
+                </Space>
+              ),
+            },
+            ...(data.data?.columns ?? [])
+              .filter((c) => !["source_json", "document_json", "vector"].includes(c.name))
+              .map((column) => ({
+                title: column.name,
+                dataIndex: ["data", column.name],
+                key: column.name,
+                width: 180,
+                sorter: true,
+                render: cell,
+              })),
+          ]}
+        />
+      </Card>
+      <Card title="表结构与关联" size="small">
+        <Space wrap>
+          {table?.columns.map((c) => (
+            <Tag key={c.name}>
+              {c.pk ? "🔑 " : ""}
+              {c.name} <Typography.Text type="secondary">{c.type}</Typography.Text>
+            </Tag>
+          ))}
+        </Space>
+        {table?.foreignKeys.map((fk) => (
+          <div key={`${fk.from}-${fk.table}`} className={styles.relation}>
+            {fk.from} →{" "}
+            <Button
+              type="link"
+              onClick={() => {
+                setParams({ table: fk.table });
+                setPage(1);
+              }}
+            >
+              {fk.table}.{fk.to}
+            </Button>
+          </div>
+        ))}
+      </Card>
+      <Drawer
+        title={`${names[table?.name ?? ""] ?? table?.name} · 记录详情`}
+        open={Boolean(selected)}
+        onClose={() => setSelected(undefined)}
+        size="large"
+      >
+        <Descriptions
+          column={1}
+          bordered
+          size="small"
+          items={Object.entries(selected?.data ?? {}).map(([key, value]) => ({
+            key,
+            label: key,
+            children: (
+              <pre className={styles.detailText}>
+                {typeof value === "string" ? value : pretty(value)}
+              </pre>
+            ),
+          }))}
+        />
+        {table?.foreignKeys.map((fk) => (
+          <Button
+            key={`${fk.from}-${fk.table}`}
+            onClick={() => {
+              const value = selected?.data[fk.from];
+              setParams({ table: fk.table, field: fk.to, search: String(value ?? "") });
+              setPage(1);
+              setSelected(undefined);
+            }}
+          >
+            查看关联 {fk.table}
+          </Button>
+        ))}
+        {selected && table?.writable && (
+          <Space wrap className={styles.toolbar}>
+            <Button onClick={() => openEdit("update", selected)}>编辑</Button>
+            <Button danger onClick={() => openEdit("delete", selected)}>
+              删除 / 撤销
+            </Button>
+            {table.name === "bot_rules" && selected.data.status === "pending" && (
+              <>
+                <Button onClick={() => openEdit("approve", selected)}>批准规则</Button>
+                <Button onClick={() => openEdit("reject", selected)}>拒绝规则</Button>
+              </>
+            )}
+          </Space>
+        )}
+      </Drawer>
+      <Modal
+        title={`${{ create: "新增", update: "编辑", delete: "删除 / 撤销", approve: "批准", reject: "拒绝" }[editing?.action ?? ""] ?? ""} · ${names[table?.name ?? ""] ?? table?.name}`}
+        open={Boolean(editing)}
+        onCancel={() => setEditing(undefined)}
+        onOk={save}
+        okText="确认提交"
+        confirmLoading={saving}
+        okButtonProps={{ disabled: confirm !== "确认", danger: editing?.action === "delete" }}
+        width={760}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          title="此操作会修改生产数据"
+          description={
+            table?.name === "knowledge_records"
+              ? "事件/概念保留直接消息证据与版本校验。编辑 evidence 必须引用真实 runtime_events ID 和原话，不能伪造来源。删除会撤销而非物理删行。"
+              : table?.name === "users"
+                ? "删除用户会级联删除其记忆；历史群消息仍保留。UID 不可修改。"
+                : table?.name === "diary"
+                  ? "修改正文不会自动重发；已发布日记不可删除。其它任务执行期间禁止编辑。"
+                  : "提交前核对内容。编辑使用版本冲突检测，记忆/观察/规则会遵循修订与撤销语义。"
+          }
+        />
+        {!["delete", "approve", "reject"].includes(editing?.action ?? "") && (
+          <>
+            <Typography.Paragraph type="secondary" className={styles.toolbar}>
+              业务字段 JSON（不是 SQL）。可直接编辑下方字段。
+            </Typography.Paragraph>
+            <Input.TextArea
+              aria-label="业务字段 JSON"
+              value={editor}
+              onChange={(event) => setEditor(event.target.value)}
+              rows={14}
+              className={styles.jsonEditor}
+            />
+          </>
+        )}
+        <Typography.Paragraph className={styles.toolbar}>输入“确认”以提交：</Typography.Paragraph>
+        <Input
+          aria-label="操作确认"
+          value={confirm}
+          onChange={(event) => setConfirm(event.target.value)}
+          placeholder="确认"
+          autoComplete="off"
+        />
+      </Modal>
+    </Space>
+  );
+}

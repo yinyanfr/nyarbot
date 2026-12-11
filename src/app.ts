@@ -28,6 +28,7 @@ import { closeVideoReader } from "./libs/video.js";
 import { DatabaseBackupService } from "./libs/database-backup.js";
 import { telegramSignal } from "./libs/abort.js";
 import { voiceService } from "./libs/voice.js";
+import { startAdminServer, type AdminControls } from "./admin/server.js";
 
 type BotContext = import("./handlers/context.js").BotContext;
 
@@ -130,6 +131,7 @@ type TimerHandle = ReturnType<typeof setInterval>;
 interface BackgroundCloser {
   start(): void;
   close(): Promise<void>;
+  runNow?(): Promise<void>;
 }
 
 export interface ProductionApplicationDependencies {
@@ -167,6 +169,7 @@ export interface ProductionApplicationDependencies {
   logInfo(details: unknown, message?: string): void;
   logWarn(details: unknown, message: string): void;
   logError(details: unknown, message: string): void;
+  startAdminServer?(controls: AdminControls): ReturnType<typeof startAdminServer>;
 }
 
 export const productionApplicationDependencies: ProductionApplicationDependencies = {
@@ -223,6 +226,7 @@ export const productionApplicationDependencies: ProductionApplicationDependencie
     message ? logger.info(details, message) : logger.info(details as string),
   logWarn: (details, message) => logger.warn(details, message),
   logError: (details, message) => logger.error(details, message),
+  startAdminServer,
 };
 
 export function createProductionApplication(
@@ -237,6 +241,8 @@ export function createProductionApplication(
   let databaseBackup: BackgroundCloser | undefined;
   let memoryEmbeddingIndex: Pick<BackgroundCloser, "close"> | undefined;
   let bufferSave: Promise<void> | undefined;
+  let adminServer: Awaited<ReturnType<typeof startAdminServer>>;
+  let proactivePaused = false;
 
   async function sendFormatted(
     chatId: string,
@@ -297,9 +303,10 @@ export function createProductionApplication(
         indexKnowledgeBatch,
       );
     },
-    startBackgroundServices() {
+    async startBackgroundServices() {
       const proactiveCallbacks: ProactiveCallbacks = {
         sendVoice: async ({ data, duration }, signal) => {
+          if (proactivePaused) throw new Error("Proactive paused");
           signal.throwIfAborted();
           await bot.api.sendVoice(
             runtimeConfig.tgGroupId,
@@ -313,6 +320,7 @@ export function createProductionApplication(
           dependencies.readTelegramFile ?? readTelegramFile,
         ),
         sendText: async (text, signal) => {
+          if (proactivePaused) return false;
           try {
             await sendFormatted(runtimeConfig.tgGroupId, text, signal);
             return true;
@@ -322,6 +330,7 @@ export function createProductionApplication(
           }
         },
         sendSticker: async (stickerFileId, signal) => {
+          if (proactivePaused) return false;
           try {
             await bot.api.sendSticker(
               runtimeConfig.tgGroupId,
@@ -487,8 +496,22 @@ export function createProductionApplication(
           });
       }, runtimeConfig.bufferSaveIntervalMs);
       bufferSaveTimer.unref?.();
+      adminServer = await dependencies.startAdminServer?.({
+        setProactivePaused(paused) {
+          proactivePaused = paused;
+          if (paused) dependencies.stopProactiveChecker();
+          else dependencies.startProactiveChecker(proactiveCallbacks);
+        },
+        isProactivePaused: () => proactivePaused,
+        async backup() {
+          if (!databaseBackup?.runNow) throw new Error("Backup service unavailable");
+          await databaseBackup.runNow();
+          return { completed: true };
+        },
+      });
     },
     async stopBackgroundServices() {
+      const adminClosing = adminServer?.close();
       voiceService.close();
       dependencies.stopProactiveChecker();
       if (diaryTimer) dependencies.clearInterval(diaryTimer);
@@ -499,6 +522,7 @@ export function createProductionApplication(
         dependencies.stopDiaryService(),
         dependencies.stopWordcloudService(),
         bufferSave,
+        adminClosing,
       ]);
     },
     async closeBackgroundServices() {

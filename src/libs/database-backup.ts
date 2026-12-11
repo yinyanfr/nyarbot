@@ -6,6 +6,7 @@ import { logger } from "./logger.js";
 import { encryptSqliteBackup } from "./database-backup-crypto.js";
 import { selectArchiveNamesToDelete } from "./database-backup-retention.js";
 import { getBackupScheduleState } from "./database-backup-schedule.js";
+import { dateStrForTimezone } from "./time.js";
 
 const MAX_TELEGRAM_FILE_BYTES = 50 * 1024 * 1024;
 const TIMER_MAX_MS = 2_147_000_000;
@@ -83,6 +84,25 @@ export class DatabaseBackupService {
     await this.running?.catch(() => void 0);
   }
 
+  async runNow(): Promise<void> {
+    if (this.stopped || this.running || this.checking) throw new Error("Backup service busy");
+    const date = this.dependencies.scheduleState(
+      this.dependencies.now(),
+      this.options.schedule,
+      this.options.timeZone,
+      undefined,
+    );
+    // Use the schedule's local date without bypassing the existing encryption/delivery path.
+    const scheduleDate =
+      date.dueDate ?? dateStrForTimezone(this.dependencies.now(), this.options.timeZone);
+    this.running = this.run(scheduleDate);
+    try {
+      await this.running;
+    } finally {
+      this.running = undefined;
+    }
+  }
+
   private launchCheck(): void {
     const checking = this.checkAndScheduleSafely();
     this.checking = checking;
@@ -100,6 +120,11 @@ export class DatabaseBackupService {
 
   private async checkAndSchedule(): Promise<void> {
     if (this.stopped) return;
+    if (this.running) {
+      this.timer = this.dependencies.setTimeout(() => this.launchCheck(), FAILURE_RETRY_MS);
+      this.timer.unref?.();
+      return;
+    }
     const nowMs = this.dependencies.now();
     const state = this.dependencies.scheduleState(
       nowMs,

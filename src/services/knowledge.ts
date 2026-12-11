@@ -62,6 +62,46 @@ export function knowledgeSnapshot(db = getDatabase()): KnowledgeSnapshot {
   return { generation: row.generation, sourceFloorTs: row.source_floor_ts };
 }
 
+/** Explicit human administration, not an AI inference or fabricated chat evidence. */
+export function retractKnowledgeAsAdmin(
+  id: string,
+  version: number,
+  actor: string,
+): KnowledgeRecord {
+  if (actor !== config.tgAdminUid) throw new KnowledgeValidationError("仅管理员可撤销知识");
+  const db = getDatabase();
+  return db.transaction(() => {
+    const row = db.prepare("SELECT * FROM knowledge_records WHERE id=?").get(id) as Row | undefined;
+    if (!row || row.version !== version) throw new KnowledgeValidationError("知识版本已变化");
+    const previous = decode(row);
+    if (previous.status === "retracted") return previous;
+    const now = Date.now();
+    const record: KnowledgeRecord = {
+      ...previous,
+      version: version + 1,
+      status: "retracted",
+      endedAt: now,
+      updatedAt: now,
+    };
+    const document = JSON.stringify(record);
+    db.prepare(
+      "UPDATE knowledge_records SET version=?,status='retracted',ended_at=?,updated_at=?,document_json=? WHERE id=? AND version=?",
+    ).run(record.version, now, now, document, id, version);
+    db.prepare("INSERT INTO knowledge_revisions VALUES(?,?,?,?)").run(
+      id,
+      record.version,
+      now,
+      document,
+    );
+    db.prepare("DELETE FROM knowledge_revisions WHERE record_id=? AND version<=?").run(
+      id,
+      record.version - KNOWLEDGE_LIMITS.revisions,
+    );
+    db.prepare("DELETE FROM knowledge_embeddings WHERE record_id=?").run(id);
+    return record;
+  })();
+}
+
 /** Reset invalidates pending writes, but deliberately retains both knowledge stores. */
 export function resetKnowledgeGeneration(db = getDatabase(), now = Date.now()): void {
   db.prepare(
