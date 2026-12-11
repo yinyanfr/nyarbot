@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   Alert,
   App,
@@ -17,7 +17,8 @@ import {
   Typography,
 } from "antd";
 import { EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
-import { api, pretty } from "./api";
+import { api, pretty, stamp } from "./api";
+import { documentOf, human, KnowledgeRelated, labels, ReadableFields } from "./readable";
 import styles from "./styles.module.css";
 
 interface Column {
@@ -63,7 +64,8 @@ const names: Record<string, string> = {
   group_messages: "群消息",
 };
 const groups: Record<string, string[]> = {
-  users: ["users", "user_memory_records"],
+  users: ["users"],
+  memories: ["user_memory_records"],
   diary: [
     "diary",
     "diary_observations",
@@ -71,7 +73,7 @@ const groups: Record<string, string[]> = {
     "diary_publications",
     "diary_notification_deliveries",
   ],
-  knowledge: ["knowledge_records", "knowledge_revisions", "knowledge_embeddings"],
+  knowledge: ["knowledge_records"],
   rules: ["bot_rules"],
 };
 const templates: Record<string, Record<string, unknown>> = {
@@ -180,8 +182,9 @@ function cell(value: unknown) {
   );
 }
 
-export function DataBrowser({ group }: { group?: string }) {
+export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: string }) {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [searchInput, setSearchInput] = useState("");
@@ -194,6 +197,45 @@ export function DataBrowser({ group }: { group?: string }) {
   const [editor, setEditor] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
+  const effectiveSort = sort || (group === "memories" ? "recorded_at" : "");
+  const openRelation = (query: URLSearchParams) => {
+    setPage(1);
+    setSearch("");
+    setSearchInput("");
+    setSort("");
+    setDirection("desc");
+    setSelected(undefined);
+    navigate(`/database?${query}`);
+  };
+  const business = ["users", "memories", "knowledge"].includes(group ?? "");
+  const directory = useQuery({
+    queryKey: ["rows", "user-directory"],
+    enabled: business,
+    queryFn: async () => {
+      const users: Record<string, unknown>[] = [];
+      for (let page = 1; page <= 10000; page++) {
+        const result = await api<Page>(
+          `admin/browse?table=users&size=100&page=${page}&sort=nickname&direction=asc`,
+        );
+        users.push(...result.rows.map((row) => row.data));
+        if (users.length >= result.total || !result.rows.length) break;
+      }
+      return users;
+    },
+  });
+  const userLabel = (uid: string) => {
+    const user = directory.data?.find((entry) => String(entry.uid) === uid);
+    return user?.nickname
+      ? `${user.nickname}（${uid}）`
+      : uid === "bot"
+        ? "Nyar（bot）"
+        : `用户 ${uid}`;
+  };
+  const userLink = (uid: string) => (
+    <Button type="link" onClick={() => navigate(`/users?uid=${encodeURIComponent(uid)}`)}>
+      {userLabel(uid)}
+    </Button>
+  );
   const tables = useQuery({
     queryKey: ["tables"],
     queryFn: () => api<TableInfo[]>("admin/tables"),
@@ -201,31 +243,43 @@ export function DataBrowser({ group }: { group?: string }) {
   const available = (tables.data ?? []).filter(
     (item) => !group || groups[group]?.includes(item.name),
   );
-  const table =
-    (tables.data ?? []).find((item) => item.name === params.get("table")) ?? available[0];
-  const field = params.get("field") ?? "";
-  const relationSearch = params.get("search");
+  const table = available.find((item) => item.name === params.get("table")) ?? available[0];
+  const field = ownerUid ? "" : (params.get("field") ?? "");
+  const relationSearch = ownerUid ? null : params.get("search");
+  const uid = ownerUid ?? params.get("uid") ?? "";
   const query = new URLSearchParams({
     table: table?.name ?? "",
     page: String(page),
     size: "25",
     search: relationSearch ?? search,
-    sort,
+    sort: effectiveSort,
     direction,
     field,
+    ...(business && uid ? { uid } : {}),
+    ...(group === "knowledge"
+      ? {
+          kind: params.get("kind") ?? "",
+          status: params.get("status") ?? "",
+        }
+      : {}),
   });
   const data = useQuery({
     queryKey: ["rows", query.toString()],
     queryFn: () => api<Page>(`admin/browse?${query}`),
     enabled: Boolean(table),
   });
+  useEffect(() => {
+    if (group === "users" && uid && data.data?.rows[0]) setSelected(data.data.rows[0]);
+  }, [group, uid, data.data]);
   const openEdit = (action: string, row?: DataRow) => {
     try {
       setEditor(
         pretty(
           action === "delete" || ["approve", "reject"].includes(action)
             ? {}
-            : draftFor(table!.name, row?.data),
+            : !row && table!.name === "user_memory_records" && uid
+              ? { ...templates.user_memory_records, uid }
+              : draftFor(table!.name, row?.data),
         ),
       );
       setEditing({ action, row });
@@ -262,60 +316,127 @@ export function DataBrowser({ group }: { group?: string }) {
   }
   return (
     <Space orientation="vertical" size={20} className={styles.full}>
-      <div className={styles.pageHeading}>
-        <div>
-          <Typography.Text type="secondary">DATA EXPLORER</Typography.Text>
-          <Typography.Title level={2}>
-            {group
-              ? {
-                  users: "用户与记忆",
-                  diary: "日记档案",
-                  knowledge: "共同知识",
-                  rules: "长期规则",
-                }[group]
-              : "数据库浏览器"}
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            业务数据安全编辑，内部运行表只读。点击记录查看详情与关联。
-          </Typography.Text>
+      {!ownerUid && (
+        <div className={styles.pageHeading}>
+          <div>
+            <Typography.Text type="secondary">DATA EXPLORER</Typography.Text>
+            <Typography.Title level={2}>
+              {group
+                ? {
+                    users: "用户查看器",
+                    memories: "记忆查看器",
+                    diary: "日记档案",
+                    knowledge: "事件与概念",
+                    rules: "长期规则",
+                  }[group]
+                : "数据库浏览器"}
+            </Typography.Title>
+            <Typography.Text type="secondary">
+              业务数据安全编辑，内部运行表只读。点击记录查看详情与关联。
+            </Typography.Text>
+          </div>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => {
+              data.refetch();
+              tables.refetch();
+            }}
+          >
+            刷新
+          </Button>
         </div>
-        <Button
-          icon={<ReloadOutlined />}
-          onClick={() => {
-            data.refetch();
-            tables.refetch();
-          }}
-        >
-          刷新
-        </Button>
-      </div>
+      )}
       {tables.isError && <Alert type="error" title={tables.error.message} />}
+      {directory.isError && (
+        <Alert type="error" title={`用户昵称加载失败：${directory.error.message}`} />
+      )}
       <Card>
         <Space wrap className={styles.toolbar}>
-          <Select
-            aria-label="数据表"
-            style={{ minWidth: 240 }}
-            value={table?.name}
-            showSearch
-            options={available.map((item) => ({
-              value: item.name,
-              label: `${names[item.name] ?? item.name} · ${item.count}`,
-            }))}
-            onChange={(name) => {
-              setParams({ table: name });
-              setPage(1);
-              setSearch("");
-              setSearchInput("");
-              setSort("");
-              setSelected(undefined);
-            }}
-          />
+          {!business && (
+            <Select
+              aria-label="数据表"
+              style={{ minWidth: 240 }}
+              value={table?.name}
+              showSearch
+              options={available.map((item) => ({
+                value: item.name,
+                label: `${names[item.name] ?? item.name} · ${item.count}`,
+              }))}
+              onChange={(name) => {
+                setParams({ table: name });
+                setPage(1);
+                setSearch("");
+                setSearchInput("");
+                setSort("");
+                setSelected(undefined);
+              }}
+            />
+          )}
+          {group === "memories" && !ownerUid && (
+            <Select
+              aria-label="按用户筛选记忆"
+              placeholder="按用户昵称筛选"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              style={{ minWidth: 260 }}
+              value={uid || undefined}
+              loading={directory.isFetching}
+              options={(directory.data ?? []).map((user) => ({
+                value: String(user.uid),
+                label: userLabel(String(user.uid)),
+              }))}
+              onChange={(value) => {
+                setParams(value ? { uid: value } : {});
+                setPage(1);
+                setSelected(undefined);
+              }}
+            />
+          )}
+          {group === "knowledge" && (
+            <>
+              <Select
+                aria-label="知识类型"
+                value={params.get("kind") ?? ""}
+                style={{ width: 140 }}
+                options={[
+                  { value: "", label: "全部类型" },
+                  { value: "event", label: "事件" },
+                  { value: "concept", label: "概念" },
+                ]}
+                onChange={(value) => {
+                  setParams({ ...Object.fromEntries(params), kind: value });
+                  setPage(1);
+                }}
+              />
+              <Select
+                aria-label="知识状态"
+                value={params.get("status") ?? ""}
+                style={{ width: 160 }}
+                options={["", "active", "resolved", "ended", "cancelled", "retracted"].map(
+                  (value) => ({
+                    value,
+                    label: value ? human(value) : "全部状态",
+                  }),
+                )}
+                onChange={(value) => {
+                  setParams({ ...Object.fromEntries(params), status: value });
+                  setPage(1);
+                }}
+              />
+            </>
+          )}
           <Input.Search
             aria-label="搜索记录"
             placeholder="搜索文本字段…"
             value={relationSearch ?? searchInput}
             onChange={(event) => {
-              setParams({ table: table!.name });
+              if (!ownerUid) {
+                const next = new URLSearchParams(params);
+                next.delete("field");
+                next.delete("search");
+                setParams(next);
+              }
               setSearchInput(event.target.value);
             }}
             onSearch={() => {
@@ -349,10 +470,11 @@ export function DataBrowser({ group }: { group?: string }) {
             showTotal: (total) => `共 ${total} 条`,
             onChange: setPage,
           }}
-          onChange={(_pagination, _filters, sorter) => {
-            if (!Array.isArray(sorter) && sorter.field) {
-              setSort(String(sorter.field));
+          onChange={(_pagination, _filters, sorter, extra) => {
+            if (extra.action === "sort" && !Array.isArray(sorter)) {
+              setSort(sorter.order ? String(sorter.columnKey) : "");
               setDirection(sorter.order === "ascend" ? "asc" : "desc");
+              setPage(1);
             }
           }}
           columns={[
@@ -382,76 +504,165 @@ export function DataBrowser({ group }: { group?: string }) {
                 </Space>
               ),
             },
-            ...(data.data?.columns ?? [])
-              .filter((c) => !["source_json", "document_json", "vector"].includes(c.name))
-              .map((column) => ({
-                title: column.name,
-                dataIndex: ["data", column.name],
-                key: column.name,
-                width: 180,
-                sorter: true,
-                render: cell,
-              })),
+            ...(business
+              ? (group === "knowledge"
+                  ? ["kind", "title", "summary", "status", "version", "updated_at"]
+                  : group === "users"
+                    ? ["nickname", "uid", "timezone"]
+                    : [
+                        "subject_uid",
+                        "content",
+                        "kind",
+                        "importance",
+                        "confidence",
+                        "status",
+                        "recorded_at",
+                      ]
+                ).map((name) => ({
+                  title: labels[name] ?? name,
+                  key: name,
+                  dataIndex: ["data", name],
+                  sorter: table?.columns.some((column) => column.name === name) ?? false,
+                  sortOrder:
+                    effectiveSort === name
+                      ? direction === "asc"
+                        ? ("ascend" as const)
+                        : ("descend" as const)
+                      : null,
+                  width: name === "content" || name === "summary" ? 320 : 180,
+                  render: (_: unknown, row: DataRow) => {
+                    const value =
+                      group === "knowledge" && ["title", "summary"].includes(name)
+                        ? documentOf(row.data)?.[name]
+                        : row.data[name];
+                    return name === "subject_uid"
+                      ? userLink(String(value))
+                      : name.endsWith("_at")
+                        ? stamp(value)
+                        : cell(
+                            ["kind", "confidence", "status"].includes(name)
+                              ? human(value)
+                              : (value ?? "未设置"),
+                          );
+                  },
+                }))
+              : (data.data?.columns ?? [])
+                  .filter((c) => !["source_json", "document_json", "vector"].includes(c.name))
+                  .map((column) => ({
+                    title: column.name,
+                    dataIndex: ["data", column.name],
+                    key: column.name,
+                    width: 180,
+                    sorter: true,
+                    render: cell,
+                  }))),
           ]}
         />
       </Card>
-      <Card title="表结构与关联" size="small">
-        <Space wrap>
-          {table?.columns.map((c) => (
-            <Tag key={c.name}>
-              {c.pk ? "🔑 " : ""}
-              {c.name} <Typography.Text type="secondary">{c.type}</Typography.Text>
-            </Tag>
+      {!business && (
+        <Card title="表结构与关联" size="small">
+          <Space wrap>
+            {table?.columns.map((c) => (
+              <Tag key={c.name}>
+                {c.pk ? "🔑 " : ""}
+                {c.name} <Typography.Text type="secondary">{c.type}</Typography.Text>
+              </Tag>
+            ))}
+          </Space>
+          {table?.foreignKeys.map((fk) => (
+            <div key={`${fk.from}-${fk.table}`} className={styles.relation}>
+              {fk.from} →{" "}
+              <Button
+                type="link"
+                onClick={() => {
+                  openRelation(new URLSearchParams({ table: fk.table }));
+                }}
+              >
+                {fk.table}.{fk.to}
+              </Button>
+            </div>
           ))}
-        </Space>
-        {table?.foreignKeys.map((fk) => (
-          <div key={`${fk.from}-${fk.table}`} className={styles.relation}>
-            {fk.from} →{" "}
-            <Button
-              type="link"
-              onClick={() => {
-                setParams({ table: fk.table });
-                setPage(1);
-              }}
-            >
-              {fk.table}.{fk.to}
-            </Button>
-          </div>
-        ))}
-      </Card>
+        </Card>
+      )}
       <Drawer
         title={`${names[table?.name ?? ""] ?? table?.name} · 记录详情`}
         open={Boolean(selected)}
-        onClose={() => setSelected(undefined)}
+        onClose={() => {
+          setSelected(undefined);
+          if (group === "users" && uid) setParams({});
+        }}
         size="large"
       >
-        <Descriptions
-          column={1}
-          bordered
-          size="small"
-          items={Object.entries(selected?.data ?? {}).map(([key, value]) => ({
-            key,
-            label: key,
-            children: (
-              <pre className={styles.detailText}>
-                {typeof value === "string" ? value : pretty(value)}
-              </pre>
-            ),
-          }))}
-        />
-        {table?.foreignKeys.map((fk) => (
-          <Button
-            key={`${fk.from}-${fk.table}`}
-            onClick={() => {
-              const value = selected?.data[fk.from];
-              setParams({ table: fk.table, field: fk.to, search: String(value ?? "") });
-              setPage(1);
-              setSelected(undefined);
-            }}
-          >
-            查看关联 {fk.table}
-          </Button>
-        ))}
+        {business && selected ? (
+          <>
+            {group === "knowledge" ? (
+              <>
+                {documentOf(selected.data) ? (
+                  <ReadableFields value={documentOf(selected.data)!} userName={userLink} />
+                ) : (
+                  <Alert type="warning" title="知识数据格式异常，无法展示" />
+                )}
+                <KnowledgeRelated
+                  id={String(selected.data.id)}
+                  version={selected.data.version}
+                  userName={userLink}
+                />
+              </>
+            ) : (
+              <ReadableFields
+                value={Object.fromEntries(
+                  Object.entries(selected.data).filter(
+                    ([key]) => !["source_json", "search_text"].includes(key),
+                  ),
+                )}
+                userName={userLink}
+              />
+            )}
+            {group === "users" && (
+              <>
+                <Typography.Title level={4}>个人记忆</Typography.Title>
+                <DataBrowser
+                  key={String(selected.data.uid)}
+                  group="memories"
+                  ownerUid={String(selected.data.uid)}
+                />
+              </>
+            )}
+          </>
+        ) : (
+          <Descriptions
+            column={1}
+            bordered
+            size="small"
+            items={Object.entries(selected?.data ?? {}).map(([key, value]) => ({
+              key,
+              label: key,
+              children: (
+                <pre className={styles.detailText}>
+                  {typeof value === "string" ? value : pretty(value)}
+                </pre>
+              ),
+            }))}
+          />
+        )}
+        {!business &&
+          table?.foreignKeys.map((fk) => (
+            <Button
+              key={`${fk.from}-${fk.table}`}
+              onClick={() => {
+                const value = selected?.data[fk.from];
+                openRelation(
+                  new URLSearchParams({
+                    table: fk.table,
+                    field: fk.to,
+                    search: String(value ?? ""),
+                  }),
+                );
+              }}
+            >
+              查看关联 {fk.table}
+            </Button>
+          ))}
         {selected && table?.writable && (
           <Space wrap className={styles.toolbar}>
             <Button onClick={() => openEdit("update", selected)}>编辑</Button>

@@ -77,6 +77,86 @@ test("table browser bounds pages, handles composite keys and rejects SQL identif
   assert.equal(filtered.total, 1);
   assert.equal(filtered.page, 1);
 });
+test("business filters use exact identities and combine with text search", async () => {
+  for (const uid of ["701", "7010"]) {
+    await mutateBusiness(
+      command("users", { uid, nickname: "同名猫", timezone: "Asia/Shanghai" }),
+      "1",
+    );
+    await mutateBusiness(
+      command("user_memory_records", {
+        uid,
+        content: `记忆 ${uid}`,
+        kind: "background",
+        importance: 2,
+        confidence: "fact",
+      }),
+      "1",
+    );
+  }
+  const db = getDatabase();
+  const memories = browseTable(
+    db,
+    "user_memory_records",
+    new URLSearchParams({
+      uid: "701",
+      search: "记忆",
+      status: "active",
+    }),
+  );
+  assert.equal(memories.total, 1);
+  assert.equal((memories.rows[0]!.data as Record<string, unknown>).subject_uid, "701");
+  assert.equal(browseTable(db, "users", new URLSearchParams({ uid: "701" })).total, 1);
+  assert.equal(browseTable(db, "users", new URLSearchParams({ uid: "' OR 1=1 --" })).total, 0);
+  db.prepare("INSERT INTO knowledge_records VALUES (?,?,?,?,?,?,?,?)").run(
+    "k1",
+    "event",
+    "active",
+    1,
+    1,
+    null,
+    "{}",
+    "匹配关键词",
+  );
+  db.prepare("INSERT INTO knowledge_records VALUES (?,?,?,?,?,?,?,?)").run(
+    "k10",
+    "concept",
+    "retracted",
+    1,
+    1,
+    null,
+    "{}",
+    "匹配关键词",
+  );
+  db.prepare("INSERT INTO knowledge_revisions VALUES (?,?,?,?)").run("k1", 1, 1, "{}");
+  db.prepare("INSERT INTO knowledge_revisions VALUES (?,?,?,?)").run("k10", 1, 1, "{}");
+  assert.equal(
+    browseTable(
+      db,
+      "knowledge_records",
+      new URLSearchParams({
+        kind: "event",
+        status: "active",
+        search: "匹配",
+      }),
+    ).total,
+    1,
+  );
+  assert.equal(
+    browseTable(
+      db,
+      "knowledge_records",
+      new URLSearchParams({
+        kind: "event",
+        status: "retracted",
+      }),
+    ).total,
+    0,
+  );
+  const revisions = browseTable(db, "knowledge_revisions", new URLSearchParams({ recordId: "k1" }));
+  assert.equal(revisions.total, 1);
+  assert.equal((revisions.rows[0]!.data as Record<string, unknown>).record_id, "k1");
+});
 const command = (
   table: string,
   data: object,

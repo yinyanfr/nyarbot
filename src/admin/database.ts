@@ -54,11 +54,28 @@ export function browseTable(db: SqliteDatabase, name: string, query: URLSearchPa
     columns[0]!.name;
   const filter = columns.find((c) => c.name === query.get("field"));
   const searchable = filter ? [filter] : columns.filter((c) => /TEXT/u.test(c.type));
-  const where =
+  const textWhere =
     search && searchable.length
-      ? ` WHERE ${searchable.map((c) => `CAST(${quote(c.name)} AS TEXT) LIKE ? ESCAPE '\\'`).join(" OR ")}`
+      ? `(${searchable.map((c) => `CAST(${quote(c.name)} AS TEXT) LIKE ? ESCAPE '\\'`).join(" OR ")})`
       : "";
-  const params = where ? searchable.map(() => `%${search.replace(/[\\%_]/gu, "\\$&")}%`) : [];
+  const clauses = textWhere ? [textWhere] : [];
+  const params = textWhere ? searchable.map(() => `%${search.replace(/[\\%_]/gu, "\\$&")}%`) : [];
+  // Business filters are exact, independent of full-text search, and never SQL identifiers.
+  const filters: Record<string, Record<string, string>> = {
+    users: { uid: "uid" },
+    user_memory_records: { uid: "subject_uid", status: "status" },
+    knowledge_records: { kind: "kind", status: "status" },
+    knowledge_revisions: { recordId: "record_id" },
+    knowledge_embeddings: { recordId: "record_id" },
+  };
+  for (const [parameter, column] of Object.entries(filters[name] ?? {})) {
+    const value = query.get(parameter);
+    if (value) {
+      clauses.push(`${quote(column)} = ?`);
+      params.push(value);
+    }
+  }
+  const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
   const total = (
     db.prepare(`SELECT count(*) n FROM ${quote(name)}${where}`).get(...params) as { n: number }
   ).n;
