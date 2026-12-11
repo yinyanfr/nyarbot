@@ -778,6 +778,20 @@ export interface RuntimeCompactionRecord {
   inputTokens: number;
   outputTokens: number;
   createdAt: number;
+  /** Bounded diagnostics only; never retain rejected drafts or quoted chat text. */
+  knowledgeUpdates?: {
+    attempted: number;
+    accepted: number;
+    rejected: {
+      draftIndex: number;
+      kind: KnowledgeDraft["kind"];
+      title: string;
+      id: string | null;
+      version: number | null;
+      evidenceEventIds: string[];
+      reason: string;
+    }[];
+  };
 }
 
 export async function loadRuntimeGroupState(): Promise<RuntimeGroupStateDoc> {
@@ -1004,7 +1018,12 @@ export async function commitRuntimeCompaction(
     retired?: KnowledgeRetirement[];
   },
 ): Promise<boolean> {
-  return getDatabase().transaction(() => {
+  const knowledgeUpdates: NonNullable<RuntimeCompactionRecord["knowledgeUpdates"]> = {
+    attempted: knowledge?.drafts.length ?? 0,
+    accepted: 0,
+    rejected: [],
+  };
+  const committed = getDatabase().transaction(() => {
     const cursor = getDatabase()
       .prepare("SELECT summary_cursor_ts FROM runtime_group WHERE firestore_id = 'group'")
       .get() as { summary_cursor_ts: number } | undefined;
@@ -1016,25 +1035,49 @@ export async function commitRuntimeCompaction(
       } catch (err) {
         if (!(err instanceof KnowledgeValidationError)) throw err;
         logger.warn(
-          { reason: "stale_or_invalid_retirement" },
+          {
+            reason: "stale_or_invalid_retirement",
+            validationReason: err.message,
+            oldCursorTs: record.oldCursorTs,
+            newCursorTs: record.newCursorTs,
+            evidenceEventIds: knowledge.retired.map((ref) => ref.eventId),
+          },
           "compaction retirement rejected; summary and cursor preserved",
         );
         return false;
       }
     }
-    for (const draft of knowledge?.drafts ?? []) {
+    for (const [index, draft] of (knowledge?.drafts ?? []).entries()) {
       try {
         rememberKnowledge(draft, knowledge!.scope, record.createdAt);
+        knowledgeUpdates.accepted++;
       } catch (err) {
         if (!(err instanceof KnowledgeValidationError)) throw err;
-        logger.warn(
-          { kind: draft.kind },
-          "compaction knowledge update rejected by validation or budget",
-        );
+        knowledgeUpdates.rejected.push({
+          draftIndex: index + 1,
+          kind: draft.kind,
+          title: draft.title.replace(/\s+/gu, " ").slice(0, 60),
+          id: draft.id,
+          version: draft.version,
+          evidenceEventIds: [...new Set(draft.evidence.map((ref) => ref.eventId))].slice(0, 3),
+          reason: err.message,
+        });
       }
     }
-    insertCompactionRecord(record);
+    insertCompactionRecord({ ...record, knowledgeUpdates });
     writeRuntimeGroupStateSync(state);
     return true;
   })();
+  // Only report committed results: a later storage failure rolls back the entire batch.
+  if (committed && knowledgeUpdates.rejected.length) {
+    logger.warn(
+      {
+        oldCursorTs: record.oldCursorTs,
+        newCursorTs: record.newCursorTs,
+        ...knowledgeUpdates,
+      },
+      "compaction knowledge update rejected by validation or budget",
+    );
+  }
+  return committed;
 }

@@ -67,6 +67,16 @@ export const labels: Record<string, string> = {
   proactive: "主动检查器",
   voiceConfigured: "语音服务已配置",
   memorySearchMode: "记忆检索模式",
+  oldCursorTs: "压缩范围起点（不含）",
+  newCursorTs: "压缩范围终点",
+  attempted: "尝试更新条数",
+  accepted: "接受条数",
+  rejected: "被拒绝条目",
+  draftIndex: "批内序号",
+  evidenceEventIds: "证据事件 ID",
+  reason: "原因",
+  validationReason: "具体校验原因",
+  knowledgeUpdates: "知识更新诊断",
 };
 const values: Record<string, string> = {
   active: "有效 / 进行中",
@@ -141,7 +151,7 @@ export function ReadableValue({
     return <>{userName(String(value))}</>;
   if (
     /(?:_at|At)$/u.test(field) ||
-    ["ts", "nighty_timestamp", "last_morning_greet"].includes(field)
+    ["ts", "oldCursorTs", "newCursorTs", "nighty_timestamp", "last_morning_greet"].includes(field)
   )
     return <>{stamp(value)}</>;
   return (

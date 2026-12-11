@@ -120,12 +120,6 @@ interface Job {
   status: string;
   result: string | null;
 }
-interface Log {
-  seq: number;
-  time: number;
-  level: number;
-  message: string;
-}
 function JobResult({ result }: { result: string | null }) {
   if (!result) return <Typography.Text type="secondary">等待结果…</Typography.Text>;
   let value: { text?: string; audio?: { data: string }; image?: string } | undefined;
@@ -162,7 +156,6 @@ export function Console() {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<Job>();
-  const [live, setLive] = useState(true);
   const jobs = useQuery({
     queryKey: ["jobs"],
     queryFn: () => api<Job[]>("admin/jobs"),
@@ -173,11 +166,6 @@ export function Console() {
     queryFn: () => api<Job | null>(`admin/job?id=${encodeURIComponent(view!.id)}`),
     enabled: Boolean(view),
     refetchInterval: view ? 3000 : false,
-  });
-  const logs = useQuery({
-    queryKey: ["logs"],
-    queryFn: () => api<Log[]>("admin/logs"),
-    refetchInterval: live ? 3000 : false,
   });
   const currentView = jobDetail.data ?? view;
   async function launch() {
@@ -273,27 +261,6 @@ export function Console() {
           ]}
           pagination={{ pageSize: 6, showSizeChanger: false }}
         />
-      </Card>
-      <Card
-        title="实时脱敏日志"
-        extra={<Button onClick={() => setLive(!live)}>{live ? "暂停刷新" : "继续刷新"}</Button>}
-      >
-        <Typography.Paragraph type="secondary">
-          仅显示最近进程日志摘要；不包含结构化参数、堆栈、原始聊天或密钥。机器人重启后日志窗口重新开始。
-        </Typography.Paragraph>
-        {logs.isError && <Alert type="error" title={logs.error.message} />}
-        <div className={styles.logWindow} aria-label="运行日志">
-          {(logs.data ?? []).map((line) => (
-            <div key={line.seq} className={line.level >= 40 ? styles.logWarn : undefined}>
-              <span>{stamp(line.time)}</span>{" "}
-              <Tag color={line.level >= 50 ? "red" : line.level >= 40 ? "orange" : "default"}>
-                {line.level >= 50 ? "ERROR" : line.level >= 40 ? "WARN" : "INFO"}
-              </Tag>{" "}
-              {line.message}
-            </div>
-          ))}
-          {!logs.data?.length && <Typography.Text type="secondary">暂无日志</Typography.Text>}
-        </div>
       </Card>
       <Modal
         title={selected?.name}

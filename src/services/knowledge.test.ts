@@ -11,6 +11,7 @@ import {
   loadRecentRuntimeEvents,
   resetRuntimeConversationSummary,
   writeRuntimeGroupState,
+  type RuntimeCompactionRecord,
 } from "./persistence.js";
 import {
   activeEventDirectory,
@@ -26,6 +27,7 @@ import {
 import { indexKnowledgeBatch } from "./knowledge-index.js";
 import type { KnowledgeDraft, KnowledgeRecord } from "../libs/knowledge.js";
 import type { SemanticMemorySearch } from "./memory-embeddings.js";
+import { logger } from "../libs/logger.js";
 
 let now = 0;
 let messageId = 0;
@@ -540,6 +542,154 @@ test("edited messages invalidate their previous evidence, and initial occurrence
       ),
     /开始时间/,
   );
+});
+
+test("compaction persists bounded rejection diagnostics and emits one batch warning", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => undefined);
+  const src = await source("猫去上课；午自助是中午作业，PRIVATE_SOURCE_TEXT");
+  const existing = rememberKnowledge(event(src.evidence), src.scope, now);
+  await writeRuntimeGroupState({ summary: "old", summaryCursorTs: 10 });
+  const record = {
+    oldCursorTs: 10,
+    newCursorTs: 20,
+    summary: "new",
+    inputTokens: 1,
+    outputTokens: 1,
+    createdAt: now,
+  };
+  const drafts = [
+    event(src.evidence, { subjectUid: "999", title: "缺少来源\n的主体" }),
+    event(src.evidence, { id: existing.id, version: existing.version + 1 }),
+    event([{ eventId: src.scope.sourceIds[0]!, quote: "FABRICATED_QUOTE" }]),
+    concept(src.evidence),
+  ];
+  assert.equal(
+    await commitRuntimeCompaction(
+      record,
+      { summary: "new", summaryCursorTs: 20, lastCompactedAt: now },
+      { drafts, scope: src.scope },
+    ),
+    true,
+  );
+  const row = initDatabase().prepare("SELECT source_json FROM runtime_compactions").get() as {
+    source_json: string;
+  };
+  const stored = JSON.parse(row.source_json) as RuntimeCompactionRecord;
+  assert.deepEqual(stored.knowledgeUpdates, {
+    attempted: 4,
+    accepted: 1,
+    rejected: [
+      {
+        draftIndex: 1,
+        kind: "event",
+        title: "缺少来源 的主体",
+        id: null,
+        version: null,
+        evidenceEventIds: src.scope.sourceIds,
+        reason: "主体或参与者缺少直接来源",
+      },
+      {
+        draftIndex: 2,
+        kind: "event",
+        title: drafts[1]!.title,
+        id: existing.id,
+        version: existing.version + 1,
+        evidenceEventIds: src.scope.sourceIds,
+        reason: "记录版本已变化，请重新查询",
+      },
+      {
+        draftIndex: 3,
+        kind: "event",
+        title: drafts[2]!.title,
+        id: null,
+        version: null,
+        evidenceEventIds: src.scope.sourceIds,
+        reason: "来源不是可记录的直接事件或概念，规则请走审批",
+      },
+    ],
+  });
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(warn.mock.calls[0]!.arguments, [
+    { oldCursorTs: 10, newCursorTs: 20, ...stored.knowledgeUpdates },
+    "compaction knowledge update rejected by validation or budget",
+  ]);
+  assert.doesNotMatch(row.source_json, /PRIVATE_SOURCE_TEXT|FABRICATED_QUOTE/);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls), /PRIVATE_SOURCE_TEXT|FABRICATED_QUOTE/);
+  assert.equal(exactConcepts("午自助").length, 1);
+  assert.equal(
+    initDatabase().prepare("SELECT summary_cursor_ts FROM runtime_group").pluck().get(),
+    20,
+  );
+});
+
+test("rolled-back compaction does not persist or announce rejection results", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => undefined);
+  const src = await source("午自助是中午作业");
+  const db = initDatabase();
+  await writeRuntimeGroupState({ summary: "old", summaryCursorTs: 10 });
+  db.exec(
+    "CREATE TRIGGER fail_summary BEFORE UPDATE ON runtime_group BEGIN SELECT RAISE(ABORT, 'fail summary'); END",
+  );
+  await assert.rejects(
+    commitRuntimeCompaction(
+      {
+        oldCursorTs: 10,
+        newCursorTs: 20,
+        summary: "new",
+        inputTokens: 1,
+        outputTokens: 1,
+        createdAt: now,
+      },
+      { summary: "new", summaryCursorTs: 20, lastCompactedAt: now },
+      {
+        drafts: [event(src.evidence, { subjectUid: "999" }), concept(src.evidence)],
+        scope: src.scope,
+      },
+    ),
+    /fail summary/,
+  );
+  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(db.prepare("SELECT count(*) FROM runtime_compactions").pluck().get(), 0);
+  assert.equal(exactConcepts("午自助").length, 0);
+  assert.equal(db.prepare("SELECT summary_cursor_ts FROM runtime_group").pluck().get(), 10);
+});
+
+test("successful and empty compaction batches retain counts without warnings", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => undefined);
+  const src = await source("午自助是中午作业");
+  await writeRuntimeGroupState({ summaryCursorTs: 10 });
+  for (const [oldCursorTs, drafts] of [
+    [10, [concept(src.evidence)]],
+    [20, []],
+  ] as const) {
+    const newCursorTs = oldCursorTs + 10;
+    assert.equal(
+      await commitRuntimeCompaction(
+        {
+          oldCursorTs,
+          newCursorTs,
+          summary: "new",
+          inputTokens: 1,
+          outputTokens: 1,
+          createdAt: now,
+        },
+        { summary: "new", summaryCursorTs: newCursorTs, lastCompactedAt: now },
+        { drafts: [...drafts], scope: src.scope },
+      ),
+      true,
+    );
+  }
+  const rows = initDatabase()
+    .prepare("SELECT source_json FROM runtime_compactions ORDER BY new_cursor_ts")
+    .all() as { source_json: string }[];
+  assert.deepEqual(
+    rows.map((row) => (JSON.parse(row.source_json) as RuntimeCompactionRecord).knowledgeUpdates),
+    [
+      { attempted: 1, accepted: 1, rejected: [] },
+      { attempted: 0, accepted: 0, rejected: [] },
+    ],
+  );
+  assert.equal(warn.mock.callCount(), 0);
 });
 
 test("background knowledge and summary commit atomically and stale generation cannot commit", async () => {

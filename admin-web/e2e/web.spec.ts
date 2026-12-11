@@ -325,6 +325,89 @@ test("each console action explains its effect and opening or cancelling never ex
   await expect(page.getByRole("button", { name: "打开操作" })).toHaveCount(0);
 });
 
+test("log navigation supports filtering, diagnostic details and refresh controls", async ({
+  page,
+}) => {
+  await page.route("**/api/me", (route) =>
+    route.fulfill({
+      json: { user: { id: "1", name: "管理员猫", role: "admin" }, csrf: "test" },
+    }),
+  );
+  let calls = 0;
+  await page.route("**/api/admin/logs", (route) => {
+    calls++;
+    return route.fulfill({
+      json: [
+        { seq: 1, time: 1, level: 30, message: "正常启动" },
+        {
+          seq: 2,
+          time: 2,
+          level: 40,
+          message: "compaction knowledge update rejected by validation or budget",
+          details: {
+            oldCursorTs: 1,
+            newCursorTs: 2,
+            attempted: 2,
+            accepted: 1,
+            rejected: [
+              {
+                draftIndex: 1,
+                kind: "event",
+                title: "测试上学事件",
+                id: null,
+                version: null,
+                evidenceEventIds: ["source-event-1"],
+                reason: "主体或参与者缺少直接来源",
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+  await page.goto("/logs");
+  await expect(page.getByRole("link", { name: "运行日志", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "运行日志", exact: true })).toBeVisible();
+  await expect(page.getByText("正常启动", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Expand row|展开行/ }).click();
+  await expect(page.getByText("测试上学事件", { exact: true })).toBeVisible();
+  await expect(page.getByText("主体或参与者缺少直接来源", { exact: true })).toBeVisible();
+  await expect(page.getByText("证据事件 ID", { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "搜索日志" }).fill("缺少直接来源");
+  await expect(page.getByText("正常启动", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("测试上学事件", { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "搜索日志" }).fill("");
+  await page.getByRole("combobox", { name: "日志级别" }).click();
+  await page.getByTitle("INFO", { exact: true }).click();
+  await expect(page.getByText("正常启动", { exact: true })).toBeVisible();
+  await expect(page.getByText(/compaction knowledge update rejected/)).toHaveCount(0);
+  await page.getByRole("button", { name: "暂停刷新" }).click();
+  await expect(page.getByText("已暂停自动刷新", { exact: true })).toBeVisible();
+  const before = calls;
+  await page.getByRole("button", { name: "立即刷新" }).click();
+  await expect.poll(() => calls).toBeGreaterThan(before);
+  await page.getByRole("button", { name: "继续刷新" }).click();
+  await expect(page.getByText("自动刷新中", { exact: true })).toBeVisible();
+});
+
+test("log view shows read failures and empty results", async ({ page }) => {
+  await page.route("**/api/me", (route) =>
+    route.fulfill({
+      json: { user: { id: "1", name: "管理员猫", role: "admin" }, csrf: "test" },
+    }),
+  );
+  let failed = true;
+  await page.route("**/api/admin/logs", (route) =>
+    route.fulfill(failed ? { status: 503, json: { error: "机器人暂不可用" } } : { json: [] }),
+  );
+  await page.goto("/logs");
+  await expect(page.getByText("机器人暂不可用", { exact: true })).toBeVisible();
+  failed = false;
+  await page.getByRole("button", { name: "立即刷新" }).click();
+  await expect(page.getByText("机器人暂不可用", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("暂无符合条件的日志", { exact: true })).toBeVisible();
+});
+
 test("login page loads the actual legacy widget without unsafe-eval", async ({ page }) => {
   await page.route("https://telegram.org/js/telegram-widget.js?22", (route) =>
     route.fulfill({
@@ -358,6 +441,9 @@ test("ordinary users see a placeholder and no management data is fetched", async
   await page.goto("/database");
   await expect(page.getByText("用户功能建设中，敬请期待。")).toBeVisible();
   await expect(page.getByRole("link", { name: "数据库浏览器" })).toHaveCount(0);
+  await page.goto("/logs");
+  await expect(page.getByText("用户功能建设中，敬请期待。")).toBeVisible();
+  await expect(page.getByRole("link", { name: "运行日志" })).toHaveCount(0);
   expect(adminCalls).toBe(0);
 });
 

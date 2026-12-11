@@ -35,6 +35,7 @@ import { api, ApiError, setCsrf, type Session } from "./api";
 import { Overview } from "./overview";
 import { DataBrowser } from "./tables";
 import { Console, Audit } from "./console";
+import { Logs } from "./logs";
 import styles from "./styles.module.css";
 
 const queryClient = new QueryClient({
@@ -100,6 +101,7 @@ const navItems = [
   { key: "/rules", icon: <SafetyCertificateOutlined />, label: "长期规则" },
   { key: "/database", icon: <DatabaseOutlined />, label: "数据库浏览器" },
   { key: "/console", icon: <ThunderboltOutlined />, label: "功能控制台" },
+  { key: "/logs", icon: <FileTextOutlined />, label: "运行日志" },
   { key: "/audit", icon: <AppstoreOutlined />, label: "操作审计" },
 ];
 
@@ -173,6 +175,7 @@ function Workspace({ session, logout }: { session: Session; logout: () => Promis
             <Route path="/rules" element={<DataBrowser key="rules" group="rules" />} />
             <Route path="/database" element={<DataBrowser key="database" />} />
             <Route path="/console" element={<Console />} />
+            <Route path="/logs" element={<Logs />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

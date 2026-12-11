@@ -333,6 +333,74 @@ test("admin log stream excludes payloads and redacts URLs and credentials", () =
   assert.equal(getAdminLogs(logs.at(-1)!.seq).length, 0);
 });
 
+test("admin logs expose only bounded and redacted compaction diagnostics", (t) => {
+  const previous = process.env.TEST_API_KEY;
+  process.env.TEST_API_KEY = "sensitive-provider-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.TEST_API_KEY;
+    else process.env.TEST_API_KEY = previous;
+  });
+  const stream = adminLogStream();
+  const diagnostic = {
+    time: 123,
+    level: 40,
+    msg: "compaction knowledge update rejected by validation or budget",
+    oldCursorTs: 10,
+    newCursorTs: 20,
+    attempted: 2,
+    accepted: 1,
+    privatePayload: "PRIVATE_PAYLOAD",
+    err: { stack: "PRIVATE_STACK" },
+    rejected: [
+      {
+        draftIndex: 1,
+        kind: "event",
+        title: "事件 sensitive-provider-key",
+        id: null,
+        version: null,
+        evidenceEventIds: ["event-1"],
+        reason: "主体或参与者缺少直接来源",
+        evidence: [{ quote: "PRIVATE_QUOTE" }],
+      },
+    ],
+  };
+  stream.write(JSON.stringify(diagnostic));
+  const line = getAdminLogs().at(-1)!;
+  assert.deepEqual(line.details, {
+    oldCursorTs: 10,
+    newCursorTs: 20,
+    attempted: 2,
+    accepted: 1,
+    rejected: [
+      {
+        draftIndex: 1,
+        kind: "event",
+        title: "事件 [REDACTED]",
+        id: null,
+        version: null,
+        evidenceEventIds: ["event-1"],
+        reason: "主体或参与者缺少直接来源",
+      },
+    ],
+  });
+  assert.doesNotMatch(JSON.stringify(line), /PRIVATE_|sensitive-provider-key/);
+  stream.write(JSON.stringify({ ...diagnostic, msg: "other log" }));
+  assert.equal(getAdminLogs().at(-1)!.details, undefined);
+  stream.write(JSON.stringify({ ...diagnostic, rejected: Array(7).fill(diagnostic.rejected[0]) }));
+  assert.equal(getAdminLogs().at(-1)!.details, undefined);
+  stream.write(
+    JSON.stringify({
+      ...diagnostic,
+      msg: "compaction retirement rejected; summary and cursor preserved",
+      rejected: undefined,
+      reason: "stale_or_invalid_retirement",
+      validationReason: "来源消息已编辑，请使用最新版本",
+      evidenceEventIds: ["event-1"],
+    }),
+  );
+  assert.equal(getAdminLogs().at(-1)!.details?.validationReason, "来源消息已编辑，请使用最新版本");
+});
+
 test("knowledge CRUD keeps verified evidence, revision history and index versioning", async () => {
   const db = getDatabase();
   const timestamp = knowledgeSnapshot().sourceFloorTs + 1;
