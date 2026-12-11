@@ -3,6 +3,8 @@ title: 一条消息如何变成回复
 description: 从 Telegram Update 到模型工具再到 Telegram 投递，一次走完 nyarbot 的被动回复链路。
 ---
 
+> 工程参照：先完成[对应主课](../conversation/)，再用本篇观察 nyarbot 的实际取舍。练习使用独立副本和合成资料。
+
 在主课中，我们把应用与模型的职责分开了。本篇对照 nyarbot：小林在 Telegram 群里发「@nyarbot 我以前说过周末喜欢做什么？」我们先不管答案是什么，只追踪消息的去向。看起来像一次问答，代码里却有三个独立决定：这条消息是否进入系统、何时运行一轮 AI、最后是否真的发出消息。
 
 - **Update**：Telegram 交给机器人的事件信封，一条新消息和一次编辑都可能是 update。

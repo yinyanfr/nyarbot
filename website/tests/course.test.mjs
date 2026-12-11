@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { course, cases, reference, sidebar } from "../src/course.mjs";
+import versions from "../versions.json" with { type: "json" };
 
 const root = new URL("../", import.meta.url);
 const slugs = [...course, ...cases, reference].flatMap((group) => group.items);
@@ -28,17 +29,15 @@ test("every article belongs to exactly one group, with no handwritten chapter se
   );
 });
 
-test("built homepage includes the complete course in sidebar order", async () => {
+test("homepage has a small start path and every existing article still builds", async () => {
   const home = await html("");
-  let position = -1;
-  for (const slug of slugs) {
-    const next = home.indexOf(`href="/nyarbot/${slug}/"`, position + 1);
-    assert.ok(next > position, `首页路线缺少或错序：${slug}`);
-    position = next;
-    assert.match(await html(slug), /<h1\b/u, `文章未生成：${slug}`);
-  }
-  const sourceMap = await html("source-map");
-  assert.ok(sourceMap.includes('id="从当前源码开始"'));
+  const destinations = [...home.matchAll(/href="([^"#]+)"/gu)].map(
+    ([, href]) => new URL(href, "https://course.invalid/nyarbot/").pathname,
+  );
+  for (const target of ["curriculum", "practice", "independent-capstone"])
+    assert.ok(destinations.includes(`/nyarbot/${target}/`));
+  for (const slug of slugs) assert.match(await html(slug), /<h1\b/u, `文章未生成：${slug}`);
+  assert.ok((await html("source-map")).includes('id="从当前源码开始"'));
 });
 
 test("course references current main sources and runnable test selectors, not historical releases", async () => {
@@ -94,80 +93,36 @@ test("built previous and next links follow the shared course, including new topi
   }
 });
 
-test("course identity, evidence boundaries and independent learning path are visible", async () => {
+test("linear prerequisites and distinct application, model and production evidence are visible", async () => {
   const home = await html("");
-  assert.ok(home.includes("小猫咪也能学会的AI应用工程"));
-  assert.ok(home.includes("独立结课教程"));
-  assert.ok(home.includes("离线通过不代表真实模型或媒体效果达标"));
-  assert.ok(home.includes("无需模型密钥"));
+  for (const text of [
+    "小猫咪也能学会的AI应用工程",
+    "独立结课教程",
+    "离线通过不代表真实模型或媒体效果达标",
+    "无需模型密钥",
+  ])
+    assert.ok(home.includes(text));
   const primary = course.flatMap((group) => group.items);
+  for (const [before, after] of [
+    ["ai-basics", "model-call"],
+    ["conversation", "tool-calling"],
+    ["memory-lifecycle", "retrieval"],
+    ["retrieval", "evaluation"],
+    ["evaluation", "model-selection"],
+    ["evaluation", "adaptation"],
+    ["adaptation", "subagents"],
+    ["execution-safety", "approval-recovery"],
+  ])
+    assert.ok(primary.indexOf(before) < primary.indexOf(after), `${before} 应先于 ${after}`);
+  assert.equal(primary.at(-1), "independent-capstone");
   const project = cases.flatMap((group) => group.items);
-  assert.deepEqual(primary, [
-    "curriculum",
-    "practice",
-    "ai-basics",
-    "model-call",
-    "model-selection",
-    "conversation",
-    "prompt-design",
-    "structured-output",
-    "streaming",
-    "tool-calling",
-    "agent-workflow",
-    "subagents",
-    "memory-lifecycle",
-    "context-management",
-    "embeddings",
-    "retrieval",
-    "adaptation",
-    "external-connections",
-    "web-evidence",
-    "multimodal-input",
-    "speech-delivery",
-    "execution-safety",
-    "reliability",
-    "approval-recovery",
-    "evaluation",
-    "observability",
-    "independent-capstone",
-  ]);
-  assert.ok(project.includes("message-to-reply"));
-  assert.ok(project.includes("capstone"));
+  assert.ok(project.includes("message-to-reply") && project.includes("capstone"));
   assert.ok(!primary.some((slug) => project.includes(slug)));
   const practice = await html("practice");
-  for (const command of [
-    "learn:single",
-    "learn:chat",
-    "learn:prompt",
-    "learn:structured",
-    "learn:stream",
-    "learn:tools",
-    "learn:memory",
-    "learn:context",
-    "learn:embeddings",
-    "learn:retrieval",
-    "learn:costs",
-    "learn:workflow",
-    "learn:delegates",
-    "learn:connections",
-    "learn:search",
-    "learn:media",
-    "learn:speech",
-    "learn:execution",
-    "learn:reliability",
-    "learn:approvals",
-    "learn:evaluate",
-    "learn:trace",
-    "learn:assistant",
-    "test:examples",
-  ]) {
-    assert.ok(practice.includes(command));
-  }
   assert.ok(practice.includes("发布始终是模拟"));
   const curriculum = await html("curriculum");
-  for (const topic of ["微调", "LoRA", "Evaluation", "量化", "结构化输出", "前置", "验收"]) {
+  for (const topic of ["微调", "LoRA", "Evaluation", "量化", "结构化输出", "前置", "验收"])
     assert.ok(curriculum.includes(topic), `能力地图缺少：${topic}`);
-  }
 });
 
 test("all reader-facing content uses finished textbook language rather than construction status", async () => {
@@ -185,9 +140,9 @@ test("all reader-facing content uses finished textbook language rather than cons
   }
 });
 
-test("practice inventories all example modules and every documented learning command exists", async () => {
+test("reference inventories examples and every documented learning command exists", async () => {
   const pkg = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
-  const practice = await readFile(new URL("src/content/docs/practice.md", root), "utf8");
+  const practice = await readFile(new URL("src/content/docs/example-reference.md", root), "utf8");
   const listedFiles = [...practice.matchAll(/^\|\s*`([^`]+\.mjs)`/gmu)]
     .map((match) => match[1])
     .sort();
@@ -199,7 +154,7 @@ test("practice inventories all example modules and every documented learning com
     .filter((name) => name.startsWith("learn:"))
     .sort();
   const documented = new Set(
-    [...practice.matchAll(/\bnpm run (learn:[a-z-]+)/gu)].map((match) => match[1]),
+    [...practice.matchAll(/\b(learn:[a-z-]+)\b/gu)].map((match) => match[1]),
   );
   assert.deepEqual([...documented].sort(), commands);
   for (const slug of ["index", ...slugs]) {
@@ -226,6 +181,15 @@ test("every built internal article link and fragment points to an existing desti
   for (const slug of ["", ...slugs]) {
     const path = `/nyarbot/${slug ? `${slug}/` : ""}`;
     const body = await html(slug);
+    pages.set(path, {
+      body,
+      ids: new Set([...body.matchAll(/\bid="([^"]+)"/gu)].map((match) => match[1])),
+    });
+  }
+  // 版本切换是有效站内导航，原版路由由固定快照提供。
+  for (const slug of versions.legacy.pages) {
+    const path = `${versions.legacy.base}${slug ? `${slug}/` : ""}`;
+    const body = await html(`v1${slug ? `/${slug}` : ""}`);
     pages.set(path, {
       body,
       ids: new Set([...body.matchAll(/\bid="([^"]+)"/gu)].map((match) => match[1])),
@@ -327,14 +291,50 @@ test("independent capstone provides an integrated workflow and honest end-to-end
     "/approve",
     "--workspace",
     "--live",
+    "--agent",
+    "--semantic",
+    "/confirm",
+    "/compact",
     "terminal.test.mjs",
     "关键词",
     "unknown",
     "模拟交付",
     "独立",
-    "真实模型",
+    "模型效果",
     "未实现",
     "不是 token",
   ])
     assert.ok(source.includes(required), `独立结课缺少：${required}`);
+});
+
+test("new learning bridges provide concrete inputs, practice and protocol differences", async () => {
+  for (const [slug, terms] of [
+    ["ai-basics", ["9906", "1917", "0.85", "inference", "reasoning"]],
+    ["model-call", ["/v1/responses", "max_output_tokens", "createOpenAI", "first-call.mjs"]],
+    [
+      "provider-setup",
+      ["COURSE_PROTOCOL", "chat-completions", "responses", "DeepSeek", "Gemini", "AUTH", "TIMEOUT"],
+    ],
+    ["memory-lifecycle", ["learn:remember", "/confirm", "不再喜欢", "小周"]],
+    ["context-management", ["learn:summary", "summaryRequest", "/compact"]],
+    ["retrieval", ["Precision", "Recall", "0.333"]],
+    ["external-connections", ["runMcpAssistant", "model-c1", "inputSchema"]],
+    ["evaluation", ["事实／限制／来源", "0／0／1"]],
+    ["workbook", ["--starter", "cases.mjs", "solutions.mjs"]],
+  ]) {
+    const source = await readFile(new URL(`src/content/docs/${slug}.md`, root), "utf8");
+    for (const term of terms) assert.ok(source.includes(term), `${slug}: 缺少教学连接 ${term}`);
+  }
+});
+
+test("local lesson media exists and the poster remains accessible", async () => {
+  for (const slug of ["", ...slugs]) {
+    const page = await html(slug);
+    for (const [, asset] of page.matchAll(/<img[^>]+src="(\/nyarbot\/lessons\/[^"#?]+)"/gu))
+      await access(new URL(`dist/${asset.replace("/nyarbot/", "")}`, root));
+  }
+  const poster = await readFile(new URL("public/lessons/notice.svg", root), "utf8");
+  assert.match(poster, /<title/);
+  assert.match(poster, /<desc/);
+  assert.ok((await html("multimodal-input")).includes("/nyarbot/lessons/notice.svg"));
 });

@@ -1,4 +1,9 @@
-import { createNoticeApi, createFixtureMcp, connectFixtureMcp } from "./connections.mjs";
+import {
+  createNoticeApi,
+  createFixtureMcp,
+  connectFixtureMcp,
+  runMcpAssistant,
+} from "./connections.mjs";
 import { searchEvidence, executeDataPlan } from "./external-safety.mjs";
 import { buildFixtureVisionRequest, mediaEvidence, deliverSpeech } from "./media.mjs";
 
@@ -24,6 +29,22 @@ if (stage === "connections") {
     direct: createNoticeApi("learner-1").read({ id: "sky" }),
     tools: await client.listTools(),
     viaMcp: await client.readNotice({ id: "sky" }),
+    modelLoop: await runMcpAssistant(async (messages) => {
+      const result = messages.findLast((item) => item.role === "tool");
+      return result
+        ? { role: "assistant", content: JSON.parse(result.content).text }
+        : {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "notice-1",
+                type: "function",
+                function: { name: "read_notice", arguments: '{"id":"sky"}' },
+              },
+            ],
+          };
+    }, client),
     transcript,
   };
 } else if (stage === "search") {

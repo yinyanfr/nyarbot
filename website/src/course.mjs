@@ -7,27 +7,32 @@ export const course = [
     items: ["curriculum", "practice"],
   },
   {
-    label: "主课：理解模型并完成第一次调用",
+    label: "主课：模型与调用",
     description: "从参数、词元和采样建立基本认识，再看一份完整的 HTTP 请求和响应。",
-    items: ["ai-basics", "model-call", "model-selection"],
+    items: ["ai-basics", "model-call"],
   },
   {
-    label: "主课：做出连续聊天的应用",
+    label: "主课：连续聊天",
     description: "保存消息历史，表达清楚任务，校验结构化结果，并区分流式预览与完整回答。",
     items: ["conversation", "prompt-design", "structured-output", "streaming"],
   },
   {
-    label: "主课：让程序执行模型提出的动作",
+    label: "主课：工具与控制流",
     description: "沿完整工具交互理解谁决定、谁执行，以及结果怎样回到下一次请求。",
-    items: ["tool-calling", "agent-workflow", "subagents"],
+    items: ["tool-calling", "agent-workflow"],
   },
   {
-    label: "主课：记忆、上下文与资料检索",
+    label: "主课：记忆与检索",
     description: "先保存、修正和删除事实，再控制输入预算，理解向量与完整检索问答链路。",
-    items: ["memory-lifecycle", "context-management", "embeddings", "retrieval", "adaptation"],
+    items: ["memory-lifecycle", "context-management", "embeddings", "retrieval"],
   },
   {
-    label: "主课：连接外部世界并守住执行边界",
+    label: "主课：评估与选择",
+    description: "先评价检索与回答，再比较模型成本、微调与委托的收益。",
+    items: ["evaluation", "model-selection", "adaptation", "subagents"],
+  },
+  {
+    label: "主课：外部能力与安全",
     description: "对比 API 与 MCP，追踪网页和媒体的实际输入，分开语音合成、交付与执行权限。",
     items: [
       "external-connections",
@@ -38,12 +43,12 @@ export const course = [
     ],
   },
   {
-    label: "主课：可靠运行、评估与排障",
-    description: "控制重试与副作用，用持久审批面对未知结果，再用独立评估与有界追踪检验应用。",
-    items: ["reliability", "approval-recovery", "evaluation", "observability"],
+    label: "主课：可靠性与排障",
+    description: "控制重试与副作用，用持久审批面对未知结果，再沿有界追踪定位失败。",
+    items: ["reliability", "approval-recovery", "observability"],
   },
   {
-    label: "主课：独立结课与迁移",
+    label: "主课：独立结课",
     description: "运行交互式纵向参考实现，再用自己的场景、失败样例和真实效果验收完成独立作品。",
     items: ["independent-capstone"],
   },
@@ -73,13 +78,13 @@ export const cases = [
 ];
 
 export const reference = {
-  label: "查阅：术语与源码",
-  items: ["glossary", "source-map"],
+  label: "查阅手册",
+  items: ["provider-setup", "workbook", "example-reference", "glossary", "source-map"],
 };
 
 export const sidebar = [
   { label: "课程导览", slug: "" },
-  ...course.map(({ label, items }) => ({ label, items })),
-  ...cases.map(({ label, items }) => ({ label, items })),
-  reference,
+  ...course.map(({ label, items }, index) => ({ label, items, collapsed: index > 0 })),
+  ...cases.map(({ label, items }) => ({ label, items, collapsed: true })),
+  { ...reference, collapsed: true },
 ];

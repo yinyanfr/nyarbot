@@ -7,6 +7,10 @@ description: 从通知抽取演示服务端 Schema 约束、独立结构校验�
 
 一种做法是写提示词“请只输出 JSON”。这有帮助，但任务要求和服务支持的格式约束不是一回事。即使拿到了合法 JSON，也可能字段缺失、类型不对或内容错误。
 
+## 本章要完成的事
+
+能够实现：区别生成约束、运行时结构校验和业务核验，并拒绝错误来源。
+
 ## 目标与准备
 
 先完成[提示词设计](../prompt-design/)。本节需要理解对象、类型、空值和运行时校验。
@@ -42,11 +46,28 @@ npm run learn:structured
 
 ## “请输出 JSON”、JSON 模式与 Schema 约束
 
-- **提示词要求 JSON：**用自然语言表达约定，不等于服务启用了格式约束。
-- **JSON 模式：**服务提供 JSON 格式机制，但不一定限制到我们需要的字段和类型。
-- **Schema 结构化输出：**受支持的服务与模型按 JSON Schema 子集约束正常完成、非拒绝的结果。
+- **提示词要求 JSON：** 用自然语言表达约定，不等于服务启用了格式约束。
+- **JSON 模式：** 服务提供 JSON 格式机制，但不一定限制到我们需要的字段和类型。
+- **Schema 结构化输出：** 受支持的服务与模型按 JSON Schema 子集约束正常完成、非拒绝的结果。
 
 仍要处理 API 错误、拒绝、截断和不支持的 Schema。不同模型支持的关键字可能不同；不能把“兼容某 API”理解为完整支持结构化输出。
+
+## 格式约束在哪里生效？
+
+假设字段 status 只能是 `scheduled`、`cancelled`、`unknown`。普通提示是在输入中表达要求；服务端结构化机制还可以在生成过程中限制合法候选，例如不能把该字段生成任意第四种值。受约束解码是一类实现思路，具体服务实现和支持的 Schema 子集要看文档。
+
+本地校验发生在结果到达之后，检查外部数据是否符合应用约定。最后还要判断“已经取消”有没有被误写为 scheduled。**生成阶段控制形状、接收阶段验证结构、业务阶段检查含义与权限**，三者时间和职责都不同。
+
+OpenAI Responses 的传输配置如下，复用下文 noticeSchema：
+
+```js
+const text = {
+  format: { type: "json_schema", name: "notice", strict: true, schema: noticeSchema },
+};
+// 加到 POST /v1/responses 正文的 text 字段。
+```
+
+课程内部仍用 noticeFormat 表达结构，responses.mjs 转换到 text.format；下文 response_format 是 Chat Completions 的协议对照，不是 Responses 的字段位置。
 
 ## 完整例子中的 Schema
 
@@ -67,7 +88,7 @@ const noticeSchema = {
 
 字段始终存在，但值可空。这样程序可以明确处理“未知”，而不是通过某个键有没有出现来猜模型的意思。
 
-在本课程使用的 Chat Completions 接口中，完整配置是：
+在保留的 Chat Completions 兼容接口中，完整配置是：
 
 ```js
 const requestFields = {
@@ -125,7 +146,7 @@ const requestFields = {
 npm run learn:structured -- --live
 ```
 
-先核对当前服务与模型是否支持本课的 `response_format.json_schema` 和 `strict`。不支持时应明确失败；本例不会悄悄降级成“提示词 JSON”后仍声称有同样保证。
+OpenAI 主线需要支持 Responses `text.format` 的 JSON Schema 约束；兼容路径需要支持 `response_format.json_schema` 与 `strict`。不支持时应明确失败；本例不会悄悄降级成“提示词 JSON”后仍声称有同样保证。
 
 ## 练习
 

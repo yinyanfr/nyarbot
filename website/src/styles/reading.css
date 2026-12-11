@@ -1,0 +1,21 @@
+/* Keep comparisons readable; only the table scrolls on a narrow screen. */
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  vertical-align: top;
+}
+
+.table-hint {
+  color: var(--sl-color-gray-2);
+  font-size: var(--sl-text-sm);
+}
+
+@media (max-width: 49.999rem) {
+  .sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+    min-width: 9rem;
+  }
+}
+
+@media (min-width: 50rem) {
+  .table-hint {
+    display: none;
+  }
+}

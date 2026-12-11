@@ -1,3 +1,5 @@
+import { runToolLoop } from "./tools.mjs";
+
 // 只演示 MCP 2025-11-25 的内存文本子集，不是可部署的 MCP SDK 或传输实现。
 export const protocolVersion = "2025-11-25";
 const noticeTool = {
@@ -149,4 +151,28 @@ export async function connectFixtureMcp(exchange) {
       return { id: notice.id, text: notice.text };
     },
   };
+}
+
+export async function runMcpAssistant(callModel, client, question = "读取 sky 活动通知") {
+  const discovered = await client.listTools(); // 客户端先审核定义，再暴露给模型。
+  const toolDefinitions = discovered.map((item) => ({
+    type: "function",
+    function: {
+      name: item.name,
+      description: item.description,
+      parameters: item.inputSchema,
+    },
+  }));
+  return runToolLoop(callModel, {
+    question,
+    toolDefinitions,
+    execute: async (call) => {
+      if (call.function.name !== "read_notice") return { error: "UNKNOWN_TOOL" };
+      try {
+        return await client.readNotice(JSON.parse(call.function.arguments));
+      } catch {
+        return { error: "NOTICE_UNAVAILABLE" };
+      }
+    },
+  });
 }

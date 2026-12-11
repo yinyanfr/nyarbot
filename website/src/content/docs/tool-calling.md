@@ -33,6 +33,56 @@ npm run learn:tools
 
 **离线剧本总是先查“观星”，并不理解用户问题，也不能用来评估真实模型的工具选择能力。** 但执行的工具校验、查询和循环是真实教学代码。
 
+## 先把两层格式对齐
+
+本章五步使用应用内部消息，函数定义保留 `function` 包装。OpenAI 主线由客户端转换成如下实际请求：
+
+```json
+{
+  "model": "gpt-6-luna",
+  "input": [{ "role": "user", "content": "观星活动什么时候举行？" }],
+  "tools": [
+    {
+      "type": "function",
+      "name": "lookupNote",
+      "description": "查询公开笔记",
+      "strict": true,
+      "parameters": {
+        "type": "object",
+        "properties": { "topic": { "type": "string" } },
+        "required": ["topic"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "reasoning": { "effort": "none" },
+  "store": false,
+  "max_output_tokens": 800
+}
+```
+
+模型输出里的调用与第二次 input 的对应项：
+
+```json
+[
+  {
+    "type": "function_call",
+    "call_id": "call-note-1",
+    "name": "lookupNote",
+    "arguments": "{\"topic\":\"观星\"}"
+  },
+  {
+    "type": "function_call_output",
+    "call_id": "call-note-1",
+    "output": "{\"matches\":[{\"id\":\"note-1\",\"text\":\"活动在周六晚上\"}]}"
+  }
+]
+```
+
+第二次还需保留问题、规则和完整调用上下文。转换对应 `assistant.tool_calls[].id ↔ function_call.call_id`、`tool.tool_call_id ↔ function_call_output.call_id`；不是把 JSON 字符串直接打印成回复。可以运行 `npm run learn:tools -- --responses` 观察完整离线请求。
+
+模型之所以可能选择函数，是因为相关模型经过工具使用训练，并由服务按协议呈现说明。Schema 是可选择动作的结构说明，实际 TypeScript／JavaScript 函数仍在本机。没有协议支持的模型可能只生成“我要查询”这段文字。
+
 ## 第一步：告诉模型“可以提出什么请求”
 
 本课工具查询的是公开、虚构的教学笔记，没有用户隐私和写入操作：
@@ -186,15 +236,15 @@ throw new Error("模型调用预算已耗尽");
 
 SDK 可以封装消息回传与多步执行，但不会替我们决定业务授权、任务成功条件和合理预算。你理解了显式循环后，再阅读 SDK 的自动编排会更容易。
 
-**Subagent（子智能体）**是在限定任务中另开一组模型交互，可拥有独立上下文、提示词、工具权限和预算。它不是简单给同一次函数调用起一个新名字。适用于隔离较长的资料整理等子任务；代价是额外费用、延迟，以及子任务错误向主任务传播的风险。本节不需要引入它。
+**Subagent（子智能体）** 是在限定任务中另开一组模型交互，可拥有独立上下文、提示词、工具权限和预算。它不是简单给同一次函数调用起一个新名字。适用于隔离较长的资料整理等子任务；代价是额外费用、延迟，以及子任务错误向主任务传播的风险。本节不需要引入它。
 
 ## 练习：先补全，再独立修改
 
-1. **观察：**找到第二次请求中的 `tool` 消息。原始问题、调用记录与结果分别在哪里？
-2. **补全：**在独立副本中给 `notes` 加一条“摄影”记录，直接调用 `executeTool()` 验证能查询。离线剧本不会因为添加数据而自动改选“摄影”。
-3. **失败：**让预设调用传入 `{"topic":123}`。确认工具返回错误，不查询笔记。
-4. **预算：**让模拟接口持续提出不同 ID 的查询，检查工具次数或模型次数上限是否终止循环。
-5. **迁移：**把工具改为查询一组公开书目。独立写说明、参数校验和至少三个失败测试，不复制一个没有业务需要的写入工具。
+1. **观察：** 找到第二次请求中的 `tool` 消息。原始问题、调用记录与结果分别在哪里？
+2. **补全：** 在独立副本中给 `notes` 加一条“摄影”记录，直接调用 `executeTool()` 验证能查询。离线剧本不会因为添加数据而自动改选“摄影”。
+3. **失败：** 让预设调用传入 `{"topic":123}`。确认工具返回错误，不查询笔记。
+4. **预算：** 让模拟接口持续提出不同 ID 的查询，检查工具次数或模型次数上限是否终止循环。
+5. **迁移：** 把工具改为查询一组公开书目。独立写说明、参数校验和至少三个失败测试，不复制一个没有业务需要的写入工具。
 
 ```sh
 npm run test:examples
@@ -210,6 +260,19 @@ npm run test:examples
 可选在线实验运行 `npm run learn:tools -- --live`，前提是按第一次调用的说明配置了支持函数工具的服务。记录工具选择和最终答案，不要求真实输出与预设文本逐字相同。
 
 </details>
+
+## 从固定笔记过渡到当前资料
+
+先完成[练习册 tool 阶段](../workbook/)，验证错误参数无法进入执行器。整合助手使用同一个循环，但通过 `execute` 参数注入当前 SQLite 查询，不再固定读取 note-1：
+
+```js
+await runToolLoop(callModel, {
+  question: "观星活动什么时候举行？",
+  execute: currentStoreExecutor,
+});
+```
+
+这是注入位置示意；完整执行器在 `terminal-assistant.mjs`，负责名字白名单、topic 参数检查、当前身份与来源。学完存储后按[结课教程](../independent-capstone/)运行 `--agent`，依次修改、删除资料，检查后续工具结果是否变化。
 
 ## 工程参照：nyarbot 如何进一步约束
 

@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && node --test tests/course.test.mjs examples/assistant/*.test.mjs",
+    "build": "astro build && node scripts/assemble-versions.mjs && node --test tests/*.test.mjs examples/assistant/*.test.mjs",
     "test:examples": "node --test examples/assistant/*.test.mjs",
     "learn:assistant": "node examples/assistant/terminal-run.mjs",
     "learn:single": "node examples/assistant/run.mjs single",
@@ -32,7 +32,11 @@
     "learn:approvals": "node examples/assistant/production-run.mjs approvals",
     "learn:evaluate": "node examples/assistant/production-run.mjs evaluation",
     "learn:trace": "node examples/assistant/production-run.mjs trace",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "learn:responses": "node examples/assistant/run.mjs single --responses",
+    "learn:remember": "node examples/assistant/growth-run.mjs remember",
+    "learn:summary": "node examples/assistant/growth-run.mjs summary",
+    "learn:workbook": "node examples/workbook/run.mjs"
   },
   "overrides": {
     "css-what": "8.1.0"

@@ -7,6 +7,10 @@ description: 从字节流到文本增量，处理结束、截断、取消与成�
 
 可以，但这引入两个状态：**已经展示的预览**和**正常完成的回答**。如果显示一半断网，屏幕上有文字，不代表可以把这一轮记成成功。
 
+## 本章要完成的事
+
+能够实现：正确拼接增量，只有完整完成才提交历史；取消后保留失败状态。
+
 ## 目标与准备
 
 先掌握[多轮对话](../conversation/)中的成功历史，以及[结构化输出](../structured-output/)中的完成检查。
@@ -27,9 +31,28 @@ npm run learn:stream -- --cancel
 
 它在第一个非空文本增量后主动取消，应显示“生成已取消，成功历史仍为 0 条消息”。在线模式还可以按 Ctrl+C 取消；已显示的字不能从人的记忆里撤回。
 
+## Responses 的增量与完成
+
+使用 OpenAI 配置运行 `npm run learn:stream -- --live`。原始 SSE 中可能看到：
+
+```text
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"你好，"}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"小林。"}
+
+event: response.completed
+data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"你好，小林。"}]}]}}
+```
+
+这里的分块是示意。只有 response.completed 且最终文本与已拼接预览一致才完成；incomplete、拒绝、失败或提前断流都不提交。Responses 不使用 `[DONE]` 作为本例完成判据。
+
+离线也可以观察该格式：`npm run learn:stream -- --responses`。下文保留 Chat Completions 的对照格式；客户端按 COURSE_PROTOCOL 明确选择解析路径，不把两种结束信号混用。
+
 ## 流式改变了什么？
 
-请求增加 `stream: true`。本课使用 Chat Completions 文本 SSE 子集，服务以一串事件返回结果，而不是一个完整 JSON：
+请求增加 `stream: true`。兼容路径使用 Chat Completions 文本 SSE 子集，以下作为主线 Responses 的协议对照：
 
 ```text
 data: {"choices":[{"index":0,"delta":{"content":"你好，"},"finish_reason":null}]}
@@ -80,7 +103,7 @@ const conversation = createConversation(async (messages) => ({
 
 这段是组合方式示意；CLI 中完整实现负责创建适配器、回调与取消信号。`showPreview` 只更新显示，**没有把部分文字写入成功历史**。
 
-`streamText()` 必须先收到正常 `stop`，再收到完整 `[DONE]`，才返回拼好的文本。如果连接提前结束、服务拒绝或返回 `length`，就抛出失败；会话因此不提交该用户问题与回答。
+Chat Completions 路径的 `streamText()` 必须先收到正常 `stop`，再收到完整 `[DONE]`；Responses 路径等待正常 `response.completed`，才返回拼好的文本。如果连接提前结束、服务拒绝或返回 `length`，就抛出失败；会话因此不提交该用户问题与回答。
 
 本例的状态可以概括为：
 

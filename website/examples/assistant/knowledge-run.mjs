@@ -1,3 +1,4 @@
+import { onlineConfig, describeError } from "./errors.mjs";
 import { mkdtempSync, unlinkSync, rmdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,11 +42,7 @@ try {
     stage === "retrieval"
       ? createClient(
           live
-            ? {
-                endpoint: process.env.COURSE_ENDPOINT,
-                apiKey: process.env.COURSE_API_KEY,
-                model: process.env.COURSE_MODEL,
-              }
+            ? onlineConfig()
             : {
                 endpoint: "https://example.invalid/chat/completions",
                 apiKey: "offline",
@@ -148,8 +145,8 @@ try {
       );
     }
   }
-} catch {
-  console.error("练习未完成。检查输入、修订号、预算与服务配置；不会自动重试。");
+} catch (error) {
+  console.error(describeError(error));
   process.exitCode = 1;
 } finally {
   if (store) store.close();

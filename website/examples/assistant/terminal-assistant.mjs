@@ -3,7 +3,11 @@ import { openMemory } from "./memory.mjs";
 import { openActions, dispatchAction } from "./actions.mjs";
 import { createConversation } from "./conversation.mjs";
 import { buildContext } from "./context.mjs";
-import { answerFromEvidence } from "./retrieval.mjs";
+import { runToolLoop, tools } from "./tools.mjs";
+import { proposeMemory, confirmMemory, compactHistory } from "./growth.mjs";
+import { mockFetch } from "./mock.mjs";
+import { createClient } from "./client.mjs";
+import { answerFromEvidence, buildIndex, retrieve } from "./retrieval.mjs";
 import { createTrace } from "./telemetry.mjs";
 import { evaluateActivities, fixtureActivityAnswer } from "./evaluation.mjs";
 
@@ -12,18 +16,22 @@ export const terminalHelp = [
   '/add {"id":"n1","topic":"观星","text":"观星活动在周六。"}',
   '/revise {"id":"n1","revision":1,"topic":"观星","text":"观星活动已取消。"}',
   "/list | /find 观星 | /forget n1",
+  "/remember 我喜欢观星。 | /confirm 事实ID [预期修订号] | /compact",
   "/propose 通知正文 | /approve 动作ID 摘要 | /send 动作ID",
   "/status 动作ID | /reject 动作ID",
   "/trace | /evaluate（固定输出评分，不调用真实模型）| /reset | /help | /quit",
 ];
 
-// 固定 Workflow；本地操作者是可信教学身份，不是远程认证方案。
+// 固定 Workflow 与显式 Agent 模式共用当前资料、身份、预算和审批。
 export function openTerminalAssistant({
   memoryPath = ":memory:",
   actionsPath = ":memory:",
   callModel,
+  mode = "workflow",
+  embed,
   send = async () => ({ id: `fixture-${randomUUID()}` }),
 } = {}) {
+  if (!["workflow", "agent"].includes(mode)) throw new Error("模式无效");
   const memory = openMemory(memoryPath);
   let actions;
   try {
@@ -40,14 +48,94 @@ export function openTerminalAssistant({
   let conversation;
   let busy = false;
   let requests = 0;
-  const reset = () => {
+  let pendingMemory;
+  let summary = "";
+  let index;
+  let embeddingRequests = 0;
+  const fixtureCall = createClient({
+    endpoint: "https://example.invalid/chat/completions",
+    apiKey: "offline",
+    model: "offline",
+    fetchImpl: mockFetch,
+  });
+  const invoke = async (messages, definitions = [], options = {}) => {
+    if (++requests > 12) throw new Error("本次进程的模型请求预算已耗尽");
+    return (callModel ?? fixtureCall)(messages, definitions, options);
+  };
+  const reset = (keepSummary = false) => {
+    pendingMemory = undefined;
+    if (!keepSummary) summary = "";
+    index = undefined;
     conversation = createConversation(
       async (messages) => {
         const turn = trace.start("turn");
         try {
           const question = messages.at(-1).content;
           const retrieval = trace.start("retrieval", turn.spanId);
-          const results = find({ query: question }).map((record) => ({ record }));
+          if (mode === "agent") {
+            const history = messages.slice(1, -1);
+            if (summary)
+              history.unshift({
+                role: "user",
+                content: JSON.stringify({ kind: "untrusted_summary", text: summary }),
+              });
+            const result = await runToolLoop(
+              async (input, definitions) => {
+                const span = trace.start("model", turn.spanId);
+                try {
+                  const answer = await invoke(input, definitions);
+                  span.end();
+                  return answer;
+                } catch (error) {
+                  span.end({ status: "error" });
+                  throw error;
+                }
+              },
+              {
+                question,
+                history,
+                toolDefinitions: tools,
+                execute: async (call) => {
+                  const span = trace.start("tool", turn.spanId);
+                  try {
+                    if (call.function.name !== "lookupNote") return { error: "UNKNOWN_TOOL" };
+                    let args;
+                    try {
+                      args = JSON.parse(call.function.arguments);
+                    } catch {
+                      return { error: "INVALID_JSON" };
+                    }
+                    if (
+                      !args ||
+                      Object.keys(args).join(",") !== "topic" ||
+                      typeof args.topic !== "string" ||
+                      !args.topic.trim() ||
+                      args.topic.length > 80
+                    )
+                      return { error: "INVALID_ARGUMENTS" };
+                    return {
+                      matches: (await search(args.topic)).map((record) => ({
+                        id: record.id,
+                        topic: record.topic,
+                        text: record.value,
+                        sourceId: record.sourceId,
+                        revision: record.revision,
+                      })),
+                    };
+                  } finally {
+                    span.end();
+                  }
+                },
+              },
+            );
+            if (typeof result.text !== "string" || !result.text.trim() || result.text.length > 2000)
+              throw new Error("Agent 答案超过教学范围");
+            retrieval.end();
+            turn.end();
+            return { role: "assistant", content: result.text };
+          }
+          const records = embed ? await search(question) : find({ query: question });
+          const results = records.map((record) => ({ record }));
           retrieval.end();
           const previous = messages.slice(1, -1);
           const turns = [];
@@ -56,9 +144,9 @@ export function openTerminalAssistant({
             async (context) => {
               const model = trace.start("model", turn.spanId);
               try {
-                if (++requests > 12) throw new Error("本次进程的模型请求预算已耗尽");
+                if (!callModel && ++requests > 12) throw new Error("本次进程的模型请求预算已耗尽");
                 const answer = callModel
-                  ? await callModel(context)
+                  ? await invoke(context)
                   : {
                       role: "assistant",
                       content: context
@@ -89,7 +177,7 @@ export function openTerminalAssistant({
             },
             question,
             results,
-            (input) => buildContext({ ...input, turns }),
+            (input) => buildContext({ ...input, turns, summary }),
           );
           turn.end();
           return { role: "assistant", content: result.text };
@@ -121,6 +209,20 @@ export function openTerminalAssistant({
           query.includes(record.topic),
       )
       .slice(0, 3);
+  }
+  async function search(query) {
+    if (!embed) return find({ query });
+    const boundedEmbed = Object.assign(
+      async (texts) => {
+        if (++embeddingRequests > 26) throw new Error("向量请求预算已耗尽");
+        return embed(texts);
+      },
+      { modelId: embed.modelId },
+    );
+    index ??= await buildIndex(scope, boundedEmbed);
+    return (await retrieve(scope, query, { embed: boundedEmbed, index })).map(
+      (item) => item.record,
+    );
   }
   function write(raw, revise) {
     const input = JSON.parse(raw);
@@ -163,7 +265,7 @@ export function openTerminalAssistant({
           case "/list":
             return scope.list();
           case "/find":
-            return find({ query: rest });
+            return await search(rest);
           case "/add":
             return write(rest, false);
           case "/revise":
@@ -174,6 +276,38 @@ export function openTerminalAssistant({
             scope.removeSource(record.sourceId);
             reset();
             return { forgotten: rest, historyCleared: true };
+          }
+          case "/remember": {
+            pendingMemory = undefined;
+            pendingMemory = await proposeMemory(invoke, { id: randomUUID(), text: rest });
+            return { candidate: pendingMemory, requiresConfirmation: true };
+          }
+          case "/confirm": {
+            if (!pendingMemory || ![1, 2].includes(args.length))
+              throw new Error("需要候选和事实 ID");
+            const revision = args.length === 2 ? Number(args[1]) : undefined;
+            const result = confirmMemory(scope, pendingMemory, {
+              confirmed: true,
+              id: args[0],
+              ...(revision === undefined ? {} : { expectedRevision: revision }),
+            });
+            reset();
+            return result;
+          }
+          case "/compact": {
+            const old = conversation.messages.slice(1);
+            const pairs = [];
+            for (let i = 0; i < old.length; i += 2) pairs.push(old.slice(i, i + 2));
+            // 旧摘要也作为资料参与下一次摘要，避免二次压缩凭空遗忘。
+            if (summary)
+              pairs.unshift([
+                { role: "user", content: "此前工作摘要（资料）" },
+                { role: "assistant", content: summary },
+              ]);
+            const compacted = await compactHistory(invoke, pairs);
+            summary = compacted.summary;
+            reset(true);
+            return { summary, coveredTurns: compacted.coveredTurns };
           }
           case "/reset":
             reset();

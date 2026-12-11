@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="460" viewBox="0 0 760 460" role="img" aria-labelledby="title desc">
+<title id="title">虚构观星活动海报：已取消，新日期待定</title><desc id="desc">原标题为周六观星，原日期加删除线，红色取消标记，底部说明等待新通知。</desc>
+<rect width="760" height="460" rx="24" fill="#15243c"/>
+<circle cx="654" cy="88" r="34" fill="#f7df98"/>
+<g fill="#c8d9ff"><circle cx="548" cy="49" r="3"/><circle cx="700" cy="149" r="3"/><circle cx="591" cy="125" r="4"/></g>
+<g font-family="system-ui, sans-serif" fill="#fff">
+<text x="48" y="74" font-size="20">资料助手 · 虚构教学海报</text>
+<text x="48" y="151" font-size="48" font-weight="700">周六观星活动</text>
+<text x="48" y="217" font-size="32" text-decoration="line-through" fill="#b8c2d2">原定：周六 19:00</text>
+<rect x="46" y="253" width="214" height="70" rx="12" fill="#ab2c41"/>
+<text x="75" y="301" font-size="38" font-weight="700">活动取消</text>
+<text x="48" y="376" font-size="29">新日期待定，请等待后续通知。</text>
+<text x="48" y="421" font-size="18" fill="#b8c2d2">notice-poster · revision 2 · 非真实活动</text>
+</g></svg>

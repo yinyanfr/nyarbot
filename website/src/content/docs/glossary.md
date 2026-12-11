@@ -19,6 +19,10 @@ description: 按中英文速查 AI 工程术语，配合主课解释与可选工
 - **Reasoning Budget / Quantization · 推理预算、量化**：前者调节支持模型的推理计算投入，后者改变部分数值表示精度；都不是自动提高正确率的开关。见[模型选择与成本](../model-selection/)。
 - **Fine-tuning / PEFT / LoRA · 微调、参数高效微调、低秩适配**：微调改变可训练参数；PEFT 只训练较少参数，LoRA 用低秩矩阵表达权重更新。不同于给请求增加资料。见[提示／RAG／微调取舍](../adaptation/)。
 
+- **Responses / Chat Completions · 两种服务协议**：前者以 input／output Items 组织生成与工具，后者以 messages／choices 组织消息。课程内部消息由适配器转换，不能混用请求字段。见[第一次调用](../model-call/)和[配置对照](../provider-setup/)。
+- **Candidate / Confirmation · 候选、确认**：模型提出的可保存资料与操作者允许写入的决定；候选校验通过不代表获得写权限。见[记忆生命周期](../memory-lifecycle/)。
+- **Precision / Recall · 查准率、召回率**：找到的内容中有多少符合预期，以及应找到的内容实际找到了多少。见[检索评估](../retrieval/)。
+
 ## 谁决定、谁执行
 
 - **Message Roles · 消息角色**：标记系统要求、用户内容、模型输出和工具结果的来源；不是界面样式，也不能代替执行端授权。见[多轮对话](../conversation/)。

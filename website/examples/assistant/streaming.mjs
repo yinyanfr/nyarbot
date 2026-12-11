@@ -1,7 +1,9 @@
 import { createTransport } from "./client.mjs";
+import { responsesMessage } from "./responses.mjs";
+import { CourseError } from "./errors.mjs";
 
 // 教学子集：单候选、文本 delta、LF/CRLF SSE；不处理流式工具或供应商推理字段。
-export async function readTextStream(response, onDelta, signal) {
+export async function readTextStream(response, onDelta, signal, protocol = "chat-completions") {
   if (
     !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream") ||
     !response.body
@@ -33,11 +35,43 @@ export async function readTextStream(response, onDelta, signal) {
           .map((line) => line.slice(5).replace(/^ /u, ""))
           .join("\n");
         if (!data) continue; // SSE 注释/心跳没有 data。
-        if (data === "[DONE]") {
+        if (protocol === "chat-completions" && data === "[DONE]") {
           if (!stopped || !text.trim()) throw new Error("流缺少正常完成状态");
           return text;
         }
         const chunk = JSON.parse(data);
+        if (protocol === "responses") {
+          if (chunk.type === "response.completed") {
+            const final = responsesMessage(chunk.response);
+            if (final.tool_calls || final.content !== text || !text.trim())
+              throw new CourseError("PROTOCOL", "流式最终文本与预览不符");
+            return text;
+          }
+          if (chunk.type === "response.incomplete") throw new CourseError("INCOMPLETE", "流被截断");
+          if (chunk.type === "response.refusal.delta" || chunk.type === "response.refusal.done")
+            throw new CourseError("REFUSAL", "模型拒绝");
+          if (chunk.type === "response.output_text.delta" && typeof chunk.delta === "string") {
+            text += chunk.delta;
+            if (text.length > 8_000) throw new Error("输出超过教学上限");
+            await onDelta(chunk.delta);
+            signal.throwIfAborted();
+          } else if (
+            ![
+              "response.created",
+              "response.in_progress",
+              "response.output_item.added",
+              "response.output_item.done",
+              "response.content_part.added",
+              "response.content_part.done",
+              "response.output_text.done",
+            ].includes(chunk.type) ||
+            (chunk.item && chunk.item.type !== "message") ||
+            (chunk.part && chunk.part.type !== "output_text")
+          ) {
+            throw new CourseError("PROTOCOL", "不支持的 Responses 流事件");
+          }
+          continue;
+        }
         const choice = chunk.choices?.[0];
         if (
           chunk.error ||
@@ -81,6 +115,6 @@ export function createStreamClient(config) {
     const deadline = AbortSignal.timeout(15_000);
     const combined = signal ? AbortSignal.any([deadline, signal]) : deadline;
     const response = await request(messages, { stream: true }, combined);
-    return readTextStream(response, onDelta, combined);
+    return readTextStream(response, onDelta, combined, config.protocol);
   };
 }

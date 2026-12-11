@@ -15,6 +15,11 @@ export default defineConfig({
         root: { label: "简体中文", lang: "zh-CN" },
       },
       disable404Route: true,
+      components: {
+        Header: "./src/components/CourseHeader.astro",
+        Banner: "./src/components/ArchiveBanner.astro",
+      },
+      customCss: ["./src/styles/reading.css"],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/yinyanfr/nyarbot" }],
       sidebar,
     }),

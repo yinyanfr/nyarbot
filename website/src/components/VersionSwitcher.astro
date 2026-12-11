@@ -1,0 +1,24 @@
+---
+import { versionLinks } from "../version-links.mjs";
+const links = versionLinks(Astro.url.pathname);
+---
+
+<details class="version-switcher" data-pagefind-ignore>
+  <summary aria-label="选择课程版本">
+    {links.legacy ? "原版 v1" : "重编版"}<span aria-hidden="true">▾</span>
+  </summary>
+  <nav aria-label="课程版本">
+    <a href={links.current} aria-current={!links.legacy ? "true" : undefined}>重编版{!links.legacy && "（当前）"}</a>
+    <a href={links.archive} aria-current={links.legacy ? "true" : undefined}>原版 v1{links.legacy && "（当前）"}</a>
+  </nav>
+</details>
+
+<style>
+  .version-switcher { position: relative; flex-shrink: 0; font-size: var(--sl-text-sm); }
+  summary { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.4rem 0.65rem; border: 1px solid var(--sl-color-gray-4); border-radius: 0.4rem; cursor: pointer; color: var(--sl-color-white); list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:focus-visible, a:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 2px; }
+  nav { position: absolute; inset-inline-end: 0; top: calc(100% + 0.5rem); width: max-content; min-width: 9rem; padding: 0.35rem; border: 1px solid var(--sl-color-gray-4); border-radius: 0.4rem; background: var(--sl-color-bg-nav); box-shadow: var(--sl-shadow-md); }
+  a { display: block; padding: 0.65rem; color: var(--sl-color-white); text-decoration: none; border-radius: 0.25rem; }
+  a:hover, a[aria-current] { background: var(--sl-color-accent-low); color: var(--sl-color-text-accent); }
+</style>

@@ -13,6 +13,10 @@ npm run learn:connections
 
 输出包括直接读取结果、MCP 工具清单、同一条通知的读取结果，以及完整请求／响应记录。全部在进程内完成，无网络、子进程或密钥。
 
+## 本章要完成的事
+
+能够实现协议桥接：把已审核 MCP 工具映射给模型，再把请求与结果跨两层关联。
+
 ## 先用最简单的 API
 
 假设活动服务有 `GET /notices/sky`：
@@ -53,9 +57,9 @@ HTTP 规定请求与响应怎样传输；RPC 表达“调用一个方法及其�
                    ↔ 活动 API / 数据库
 ```
 
-- **Host：**决定接入哪些服务、暴露什么给模型、如何获得同意与交付结果。
-- **Client：**代表 Host 与某个 Server 交换协议消息。
-- **Server：**实现所声明的能力；可以再调用别的业务服务。
+- **Host：** 决定接入哪些服务、暴露什么给模型、如何获得同意与交付结果。
+- **Client：** 代表 Host 与某个 Server 交换协议消息。
+- **Server：** 实现所声明的能力；可以再调用别的业务服务。
 
 服务器常见能力包括：
 
@@ -97,6 +101,35 @@ HTTP 规定请求与响应怎样传输；RPC 表达“调用一个方法及其�
 
 实现见 [`connections.mjs`](https://github.com/yinyanfr/nyarbot/blob/main/website/examples/assistant/connections.mjs)：直接 API 与协议服务器复用同一业务读取函数；当前身份由应用绑定，参数中不能增加 `owner` 切换身份。客户端核对响应 ID、版本、tools 能力和业务结果。
 
+## 发现的工具怎样进入模型回合？
+
+现在把前面工具调用课接过来。`runMcpAssistant()` 先调用 listTools，核对审核过的定义，再把 MCP 描述映射为应用的函数工具：
+
+```js
+const definitions = discovered.map((item) => ({
+  type: "function",
+  function: {
+    name: item.name,
+    description: item.description,
+    parameters: item.inputSchema,
+  },
+}));
+```
+
+这是形状转换，不能替代信任审核。模型响应 read_notice 后，执行器校验名字，解析 arguments，并调用 client.readNotice；客户端再发送 tools/call。MCP 结果经业务检查后，循环把它作为关联的工具结果交回模型。
+
+| 层次         | 当前例子                         | 标识作用                       |
+| ------------ | -------------------------------- | ------------------------------ |
+| 模型可见定义 | read_notice + 参数 Schema        | 说明可提议的动作               |
+| 模型请求     | 调用 ID model-c1，参数 id=sky    | 将本次调用和工具结果配对       |
+| MCP 请求     | JSON-RPC ID 4，method=tools/call | 将宿主与 Server 的协议响应配对 |
+| 业务数据     | 通知 ID sky                      | 指定要读取哪条通知             |
+| 回传模型     | 工具结果关联 model-c1            | 后续模型据资料作答             |
+
+三种 ID 不必相同。Responses 转换再将模型侧结果映射为 function_call_output.call_id，不把 JSON-RPC ID 当 call_id。
+
+运行 `learn:connections` 可观察 modelLoop 中的完整消息，以及 transcript 中实际发生的 MCP 交换。工作者是固定函数，未调用线上模型；但发现、映射、执行和回传都运行实际教学代码。接真实 MCP 服务还需要所选 SDK 的传输与生命周期管理，本内存子集不承担这些职责。
+
 ## 发现不等于信任，连接不等于授权
 
 工具说明和 Schema 来自服务器，也是外部输入。不能因为某项新工具出现，就自动给它凭据或允许执行。本例只接受一项审核过的固定工具定义；定义变化会要求重新审核。按 JSON 字符串精确比较只是教学中的保守策略，不是通用 Schema 等价比较器。
@@ -110,8 +143,8 @@ HTTP 规定请求与响应怎样传输；RPC 表达“调用一个方法及其�
 
 ## 两种错误不能混为一谈
 
-- **协议错误：**方法或工具不存在、请求无法处理等，返回 JSON-RPC `error`。
-- **工具执行错误：**方法已接收但业务失败，可能在 `result` 中返回 `isError: true`。
+- **协议错误：** 方法或工具不存在、请求无法处理等，返回 JSON-RPC `error`。
+- **工具执行错误：** 方法已接收但业务失败，可能在 `result` 中返回 `isError: true`。
 
 因此有 `result` 不代表业务成功；HTTP 200 也不证明工具已完成。演示客户端将错误明确抛出，不把错误文字当作成功通知。
 

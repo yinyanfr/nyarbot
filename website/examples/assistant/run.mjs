@@ -1,5 +1,6 @@
+import { onlineConfig, describeError } from "./errors.mjs";
 import { createClient } from "./client.mjs";
-import { mockFetch } from "./mock.mjs";
+import { mockFetch, mockResponsesFetch } from "./mock.mjs";
 import { runToolLoop } from "./tools.mjs";
 import { buildSummaryMessages, createConversation } from "./conversation.mjs";
 import { extractNotice } from "./structured.mjs";
@@ -8,30 +9,29 @@ import { createStreamClient } from "./streaming.mjs";
 const [stage = "single", ...flags] = process.argv.slice(2);
 if (
   !["single", "chat", "prompt", "structured", "stream", "tools"].includes(stage) ||
-  flags.some((flag) => flag !== "--live" && !(stage === "stream" && flag === "--cancel"))
+  flags.some(
+    (flag) =>
+      flag !== "--live" && flag !== "--responses" && !(stage === "stream" && flag === "--cancel"),
+  )
 ) {
   throw new Error(
     "用法：node run.mjs single|chat|prompt|structured|stream|tools [--live]；stream 可加 --cancel",
   );
 }
 const live = flags.includes("--live");
-if (
-  live &&
-  (!process.env.COURSE_ENDPOINT || !process.env.COURSE_API_KEY || !process.env.COURSE_MODEL)
-) {
-  throw new Error("在线模式需要 COURSE_ENDPOINT、COURSE_API_KEY、COURSE_MODEL");
-}
 const config = live
-  ? {
-      endpoint: process.env.COURSE_ENDPOINT,
-      apiKey: process.env.COURSE_API_KEY,
-      model: process.env.COURSE_MODEL,
-    }
+  ? { ...onlineConfig(), ...(flags.includes("--responses") ? { protocol: "responses" } : {}) }
   : {
       endpoint: "https://example.invalid/chat/completions",
       apiKey: "offline-placeholder",
       model: "offline-script",
-      fetchImpl: mockFetch,
+      protocol: flags.includes("--responses") ? "responses" : "chat-completions",
+      fetchImpl: flags.includes("--responses")
+        ? async (url, options) => {
+            console.log("离线实际请求正文：", options.body);
+            return mockResponsesFetch(url, options);
+          }
+        : mockFetch,
     };
 
 console.log(
@@ -92,8 +92,7 @@ try {
       process.removeListener("SIGINT", cancel);
     }
   }
-} catch {
-  // 网络错误可能附带 URL 等信息；命令行不直接打印原始错误。
-  console.error("实验未完成。检查服务协议、模型能力、网络与调用预算；不会自动重试。");
+} catch (error) {
+  console.error(describeError(error));
   process.exitCode = 1;
 }

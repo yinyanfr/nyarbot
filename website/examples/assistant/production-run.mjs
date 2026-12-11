@@ -1,3 +1,4 @@
+import { onlineConfig, describeError } from "./errors.mjs";
 import { mkdtempSync, existsSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,13 +91,7 @@ try {
       afterTrustedReconciliation: reconciled.state,
     };
   } else if (stage === "evaluation") {
-    const call = live
-      ? createClient({
-          endpoint: process.env.COURSE_ENDPOINT,
-          apiKey: process.env.COURSE_API_KEY,
-          model: process.env.COURSE_MODEL,
-        })
-      : undefined;
+    const call = live ? createClient(onlineConfig()) : undefined;
     result = {
       mode: live ? "live" : "fixture",
       model: live ? process.env.COURSE_MODEL : "scripted-fixture-v1",
@@ -131,8 +126,8 @@ try {
     result = { clock: "fixture-ms", spans: trace.snapshot() };
   }
   console.log(JSON.stringify(result, null, 2));
-} catch {
-  console.error("练习未完成：检查配置、状态与预算；不会输出原始服务错误或自动重发。");
+} catch (error) {
+  console.error(describeError(error));
   process.exitCode = 1;
 } finally {
   if (store) store.close();

@@ -1,185 +1,158 @@
 ---
-title: 第一次模型调用：从 HTTP 到 SDK
-description: 运行无密钥示例，观察完整请求与响应，再按需接入真实服务，理解 SDK 封装了什么。
+title: 第一次模型调用：看清完整请求与返回
+description: 先观察 Responses 的离线请求，再配置 OpenAI，独立完成 HTTP 调用并对照 SDK。
 ---
 
-你可能会问：“既然模型服务就是 HTTP API，我直接 `fetch()` 不就行了吗？”
+模型服务是 HTTP API，你可以先用 `fetch()` 调用它。这里要求**能够实现**：发送一个明确问题，检查返回是否正常完成，再把答案展示出来。
 
-**可以。** 先直接调用一次，恰好能看清 SDK 替我们做了什么。我们暂时不接 Telegram、不保存长期记忆，也不让模型执行工具。
-
-## 目标与准备
-
-前置知识：[模型基础](../ai-basics/)、JavaScript 的 `async/await` 和 HTTP。用 Node.js 24.19.0 或更新版本，在仓库的 `website/` 目录运行：
+前置：[模型基础](../ai-basics/)。环境见[准备练习](../practice/)，从 `website/` 运行：
 
 ```sh
-npm run learn:single
+npm run learn:responses
 ```
 
-示例本身没有外部依赖；已有仓库即可运行，不需要先安装机器人依赖。没有 npm 时也可以运行：
+它会打印离线实际请求正文，以及无密钥预设响应。模拟接口没有运行模型；它使用与真实 Responses 适配器相同的数据格式，方便我们先观察协议。
 
-```sh
-node examples/assistant/run.mjs single
-```
+## 从 HTTP 看一次调用
 
-应看到“离线练习”以及“这是无密钥预设响应”。**这不是模型在本地运行，而是模拟接口返回固定内容。** 它让我们先验证请求构造和响应处理。
-
-环境准备与项目目录见[教学项目](../practice/)。
-
-## 一次请求究竟发送什么？
-
-本课选用 **Chat Completions 格式的一个文本／函数工具子集**来观察协议。它是一种具体接口，不是所有模型的统一格式，也不是所有新模型都支持它。Responses API、其他厂商原生 API，以及服务托管会话的形式可能不同。
-
-请求示意如下，`你选择的模型ID` 是占位符：
+OpenAI 主线使用 Responses API。以下密钥与模型是配置位置，不应把真实密钥写进示例文件：
 
 ```http
-POST /chat/completions HTTP/1.1
-Host: 你的模型服务
-Authorization: Bearer 你的密钥
+POST /v1/responses HTTP/1.1
+Host: api.openai.com
+Authorization: Bearer 你的API密钥
 Content-Type: application/json
 
 {
-  "model": "你选择的模型ID",
-  "messages": [
-    { "role": "system", "content": "你是简洁的学习助手。" },
+  "model": "gpt-6-luna",
+  "input": [
+    { "role": "developer", "content": "你是简洁的学习助手。" },
     { "role": "user", "content": "请用一句话介绍你能怎样帮助我学习。" }
-  ]
+  ],
+  "store": false,
+  "reasoning": { "effort": "none" },
+  "max_output_tokens": 800
 }
 ```
 
-- `model` 选择服务中的具体模型，并不上传模型权重。
-- `system` 表达应用提供的行为要求；不能把它当成权限系统。
-- `user` 放这次用户的输入。
-- 密钥属于请求头，不能放进消息正文、网页前端或提交到 Git。
+`model` 选择服务加载的模型，不上传权重。developer 表达应用行为要求，user 提供问题；角色不是操作系统权限。`store: false` 不使用该接口的响应存储，但仍需核对服务数据政策。基础练习关闭额外 reasoning，留出有界输出预算。
 
-这里没有聊天历史，也没有数据库连接信息。服务不会因为你在本机有一个 SQLite 文件就能读取它。
+没有 SQLite、文件目录或其他聊天历史。服务不会自动读取本机资料。
 
-## 返回值不是一个裸字符串
+## 返回不是裸字符串
 
-下面是离线示例返回的精简响应，省略了真实服务可能提供的 ID、用量和其他字段：
+精简响应如下，省略 ID、用量和其他服务字段：
 
 ```json
 {
-  "choices": [
+  "status": "completed",
+  "output": [
     {
-      "message": {
-        "role": "assistant",
-        "content": "你好！这是无密钥预设响应，不是真实模型生成。"
-      },
-      "finish_reason": "stop"
+      "type": "message",
+      "role": "assistant",
+      "content": [{ "type": "output_text", "text": "你好，我可以帮助你整理学习资料。" }]
     }
   ]
 }
 ```
 
-程序需要检查 HTTP 状态，再解析响应、检查结束原因，最后读取 `message.content`。
+先检查 HTTP，再检查整体状态和输出类型。响应也可能包含工具请求、拒绝或 incomplete；不能把 `output[0]` 永远当成答案。SDK 中的 `output_text` 便捷属性与原始 HTTP 的 `output` 数组也要分清。
 
-如果响应因为长度限制而中断，收到了几个字符不等于生成已经完成。工具请求、拒绝响应和其他返回类型也不能直接当普通文本处理。
+## 亲手写一个可运行版本
 
-## 这段程序怎样连接请求与结果？
-
-以下是帮助理解的核心流程节选，不是完整错误处理实现：
+按[服务配置](../provider-setup/)设置好环境变量后，在自己的 `website/` 练习副本新建 `first-call.mjs`：
 
 ```js
+const { COURSE_ENDPOINT: endpoint, COURSE_API_KEY: apiKey, COURSE_MODEL: model } = process.env;
+if (!endpoint || !apiKey || !model) throw new Error("先配置端点、密钥与模型");
 const response = await fetch(endpoint, {
   method: "POST",
-  headers: {
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({ model, messages }),
+  headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+  body: JSON.stringify({
+    model,
+    input: [{ role: "user", content: "请用一句话介绍你能怎样帮助我学习。" }],
+    store: false,
+    reasoning: { effort: "none" },
+    max_output_tokens: 800,
+  }),
+  redirect: "error",
   signal: AbortSignal.timeout(15_000),
 });
-
 if (!response.ok) throw new Error(`HTTP ${response.status}`);
 const data = await response.json();
-const choice = data.choices[0];
-// 还需要检查结束原因和消息形状，然后才能使用 content。
+if (data.status !== "completed" || !Array.isArray(data.output)) throw new Error("请求未完整完成");
+const parts = data.output.flatMap((item) => (item.type === "message" ? item.content : []));
+if (!parts.length || parts.some((part) => part.type !== "output_text"))
+  throw new Error("未得到纯文本回答");
+const text = parts.map((part) => part.text).join("");
+if (!text.trim()) throw new Error("回答为空");
+console.log(text);
 ```
 
-完整实现见 [`client.mjs`](https://github.com/yinyanfr/nyarbot/blob/main/website/examples/assistant/client.mjs)。它采用依赖注入：默认使用真实 `fetch`，离线时替换成 `mockFetch`。两条路径共用序列化、响应检查和后续业务代码。
+运行 `node first-call.mjs`。这段只支持明确的纯文本响应，不是通用客户端。课程后续使用 `client.mjs`、`responses.mjs` 和 `errors.mjs`，进一步处理协议转换与脱敏错误；不需要一开始通读全部代码。
 
-此处返回的是数据。只有命令行里的 `console.log()` 执行后，你才在终端看见它。若未来接入聊天平台，发送成功还要单独判断，不能把“模型生成成功”当成“用户收到消息”。
+模型返回数据，`console.log` 才让你看见。未来接聊天平台，还要单独验证发送结果。
 
-## 可选：接入真实模型
+## 真实调用与配置排查
 
-**这一步才需要密钥，也可能计费。** 先确认你选择的服务和模型支持本课的 Chat Completions 文本格式。工具样章还会要求函数工具支持。仅宣称“兼容 OpenAI”不代表所有字段、模型和行为都兼容。
-
-在本机终端设置三个环境变量：
-
-- `COURSE_ENDPOINT`：完整的 HTTPS 请求地址，包含服务要求的路径。不是只填域名；脚本不自动添加 `/v1`。
-- `COURSE_API_KEY`：该服务的密钥。用本机安全的方式设置，不要把真实值写进示例文件、终端截图或共享的 shell 历史。
-- `COURSE_MODEL`：从服务当前文档或模型列表查到的可用模型 ID。
-
-然后从 `website/` 运行：
+完整 OpenAI 配置见[服务配置对照](../provider-setup/)，然后运行：
 
 ```sh
 npm run learn:single -- --live
 ```
 
-脚本只有收到 `--live` 才会使用真实端点与密钥。离线模式即使环境里有密钥，也不会读取它或发送网络请求。
+应先看到在线实验提示，再得到文本；不会要求逐字等于离线剧本。每次期限 15 秒，不自动重试；超时不证明远端未处理或未计费。
 
-本例每次请求最多等待 15 秒，不自动重试、不跟随重定向，并拒绝非 HTTPS 端点。**超时不代表服务没有处理或没有计费**；教学适配器不设置各模型专用的输出 token 上限。实验前在服务端设置低额度或消费限制，不要把请求超时当成费用硬上限。
+AUTH 先查密钥与项目权限；RATE_LIMIT 查额度与频率；PROTOCOL 查协议和模型支持；INCOMPLETE 查输出预算。具体步骤见[错误排查](../provider-setup/#错误排查)。课程不会把供应商原始正文直接打印到终端。
 
-如果失败，先分别检查网络、HTTP 状态、模型支持能力和响应格式，不要立即通过改提示词解决所有问题。完整适配器不将原始响应正文写进错误，避免把服务返回的敏感信息带进日志。
+## 为什么保留应用内部消息格式？
 
-## SDK 到底省掉了什么？
+后续示例使用 `{role, content}` 表示应用消息，以 system 表示应用规则。客户端将它转换为 Responses 的 developer，把工具请求与结果转换为 Items。业务代码不需要同时处理两套 wire shape（实际传输格式）。
 
-当需要对接不同供应商、处理流式响应、结构化输出或多步调用时，手写每个协议的维护成本会增加。SDK 可以提供统一调用入口、类型和适配器，但底下仍然存在具体协议和真实模型服务。
+未设置 `COURSE_PROTOCOL` 时仍使用旧的 Chat Completions 兼容模式。其输入是 `messages`，返回是 `choices[0].message`，结束原因是 `finish_reason`。协议字段对照见[配置手册](../provider-setup/)，主课先沿 Responses 学完一次完整链路。
 
-下面用 AI SDK 的函数展示封装后的形状。`model` 是已经配置好的模型适配对象，不是凭空可用的全局变量：
+## SDK 省掉什么？
+
+学会 HTTP 后，可以使用 SDK 管理协议与类型。下面是完整的 **AI SDK 对照文件**，需要在独立练习目录安装 `ai` 与 `@ai-sdk/openai`，不属于无依赖脚本：
+
+```sh
+mkdir sdk-practice
+cd sdk-practice
+npm init -y
+npm install ai @ai-sdk/openai
+```
+
+新建 `answer.mjs`，沿用已经设置的课程密钥：
 
 ```js
 import { generateText } from "ai";
-
-export async function answer(model) {
-  const result = await generateText({
-    model,
-    system: "你是简洁的学习助手。",
-    prompt: "请用一句话介绍你能怎样帮助我学习。",
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(15_000),
-  });
-  return result.text;
-}
+import { createOpenAI } from "@ai-sdk/openai";
+const openai = createOpenAI({ apiKey: process.env.COURSE_API_KEY });
+const result = await generateText({
+  model: openai.responses("gpt-6-luna"),
+  prompt: "请用一句话介绍你能怎样帮助我学习。",
+  providerOptions: { openai: { reasoningEffort: "none", store: false } },
+  maxOutputTokens: 800,
+  maxRetries: 0,
+  abortSignal: AbortSignal.timeout(15_000),
+});
+console.log(result.text);
 ```
 
-这段是接口对照，不是本节离线运行入口。`model` 的创建需要选择服务、配置凭据与对应适配器；也可通过 AI Gateway 接入。按照 [AI SDK 提供商配置文档](https://ai-sdk.dev/docs/foundations/providers-and-models)完成配置后，才能调用 `answer(model)`。
+运行 `node answer.mjs`。适配器替你序列化请求、解释返回和暴露结果字段；它不会自动决定记忆内容、业务权限和成功标准。SDK 选项见 [OpenAI 提供商文档](https://ai-sdk.dev/providers/ai-sdk-providers/openai)。
 
-| 手写请求                     | SDK 中对应的职责                      |
-| ---------------------------- | ------------------------------------- |
-| 端点、认证、供应商消息格式   | 模型适配器                            |
-| 规则和当前问题               | `system`、`prompt`，或完整 `messages` |
-| 解包供应商返回值             | `result.text` 等结果字段              |
-| 结束原因、用量、原始响应信息 | 结果对象中的相应元数据                |
+## 练习与参考答案
 
-统一接口不意味着所有模型功能完全相同。切换模型仍需要验证兼容性和实际表现。
-
-## 练习：故意让响应出问题
-
-在独立练习副本中修改 `mock.mjs`，一次只改一项：
-
-1. 把 HTTP 状态改成 429。
-2. 把 `finish_reason` 改成 `length`。
-3. 删除 `choices`。
-
-预测每种情况是否应该把内容当正常答案打印，再运行：
-
-```sh
-npm run learn:single
-npm run test:examples
-```
+1. 预测：HTTP 200、`status: incomplete`，能否打印成正常答案？
+2. 在自己的纯文本脚本中增加 developer 消息，说明请求增加了什么。
+3. 让模拟响应返回空 output，确认命令失败，而非显示“完成”。
+4. 换成一个你自己的问题，在线记录输入、结果、模型和日期；没有在线条件则写出预期验收标准。
 
 <details>
-<summary>验收与解释</summary>
+<summary>验收标准</summary>
 
-三种情况都不能当成正常完成。命令行应以失败状态结束，而不是打印一个被截断或无法解释的答案。
-
-429 属于服务请求失败；`length` 表示生成未按本例支持的正常方式完成；缺少 `choices` 是协议形状不符合约定。它们不分别等价于“模型不会回答这个问题”。
-
-测试文件中的 `adapter fails closed` 用例覆盖这些路径。修改预设响应后，部分原有成功用例可能按预期失败；完成实验后保留你自己的改动记录，在新的练习副本继续，不要在生产目录做实验。
+第一题不能，HTTP 成功与生成完成是两个条件。第二题增加任务要求，不代表修改参数。第三题必须明确失败。第四题检查任务是否满足，不检查与预设答案逐字相同。保留自己的小文件，下一单元在它上面增加历史。
 
 </details>
 
-参考：[AI SDK 文本生成](https://ai-sdk.dev/docs/ai-sdk-core/generating-text)、[OpenAI 工具调用协议](https://developers.openai.com/api/docs/guides/function-calling)。
-
-接下来用[模型选择与成本](../model-selection/)明确能力和预算，再学习[多轮对话](../conversation/)，让第二次请求真正看见第一次的内容。
+参考：[Responses 迁移](https://developers.openai.com/api/docs/guides/migrate-to-responses)、[文本生成](https://ai-sdk.dev/docs/ai-sdk-core/generating-text)。

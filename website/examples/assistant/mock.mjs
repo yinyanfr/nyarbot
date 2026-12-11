@@ -23,6 +23,15 @@ export async function mockFetch(_url, options) {
         .map((item) => `根据 ${item.sourceId}（${item.id}@${item.revision}）：${item.value}`)
         .join("；"),
     };
+  } else if (
+    request.messages.some((item) => item.content?.includes('"kind":"history_to_summarize"'))
+  ) {
+    message = { role: "assistant", content: "观星原定周六，已取消，新日期未定。" };
+  } else if (request.response_format?.json_schema?.name === "memory_candidate") {
+    message = {
+      role: "assistant",
+      content: JSON.stringify({ topic: "兴趣", value: "喜欢观星", quote: "我喜欢观星。" }),
+    };
   } else if (request.response_format) {
     message = {
       role: "assistant",
@@ -60,6 +69,62 @@ export async function mockFetch(_url, options) {
     };
   }
   return Response.json({ choices: [{ message, finish_reason: finishReason }] });
+}
+
+// 与真实适配器交换 Responses wire shape；内容仍由上面的固定剧本生成。
+export async function mockResponsesFetch(url, options) {
+  const body = JSON.parse(options.body);
+  const messages = body.input.map((item) => {
+    if (item.type === "function_call")
+      return {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: item.call_id,
+            type: "function",
+            function: { name: item.name, arguments: item.arguments },
+          },
+        ],
+      };
+    if (item.type === "function_call_output")
+      return { role: "tool", tool_call_id: item.call_id, content: item.output };
+    return { role: item.role === "developer" ? "system" : item.role, content: item.content };
+  });
+  const chat = {
+    messages,
+    ...(body.tools ? { tools: body.tools.map(({ type, ...fn }) => ({ type, function: fn })) } : {}),
+    ...(body.text?.format
+      ? { response_format: { type: "json_schema", json_schema: body.text.format } }
+      : {}),
+  };
+  const response = await mockFetch(url, { ...options, body: JSON.stringify(chat) });
+  const { message } = (await response.json()).choices[0];
+  const output = message.tool_calls
+    ? message.tool_calls.map((call) => ({
+        type: "function_call",
+        call_id: call.id,
+        name: call.function.name,
+        arguments: call.function.arguments,
+      }))
+    : [
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: message.content }],
+        },
+      ];
+  const result = { status: "completed", output };
+  if (!body.stream) return Response.json(result);
+  const events = [
+    { type: "response.created" },
+    { type: "response.output_text.delta", delta: message.content },
+    { type: "response.completed", response: result },
+  ];
+  return new Response(
+    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 }
 
 function mockStreamResponse() {

@@ -1,0 +1,16 @@
+---
+import DefaultBanner from "@astrojs/starlight/components/Banner.astro";
+import { versionLinks, versions } from "../version-links.mjs";
+const links = versionLinks(Astro.url.pathname);
+---
+<DefaultBanner />
+{links.legacy && (
+  <aside class="archive-notice" aria-label="原版课程归档说明" data-pagefind-ignore>
+    正在阅读原版归档（{versions.legacy.commit.slice(0, 7)}），内容保持历史快照。
+    <a href={links.current}>阅读重编版课程</a>
+  </aside>
+)}
+<style>
+  .archive-notice { padding: 0.75rem 1rem; background: var(--sl-color-accent-low); color: var(--sl-color-white); text-align: center; font-size: var(--sl-text-sm); }
+  a { color: var(--sl-color-text-accent); text-underline-offset: 0.2em; }
+</style>
