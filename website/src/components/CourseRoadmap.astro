@@ -1,9 +1,13 @@
 ---
 import { getCollection } from "astro:content";
-import { course, reference } from "../course.mjs";
+import { course, cases, reference } from "../course.mjs";
 
 const docs = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data]));
-const groups = [...course, { ...reference, description: "遇到生词或准备运行测试时，随时回来查阅。" }];
+const groups = [
+  ...course,
+  ...cases,
+  { ...reference, description: "遇到生词或准备阅读项目源码时，随时回来查阅。" },
+];
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 ---
 

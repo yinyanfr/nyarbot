@@ -7,8 +7,9 @@ export default defineConfig({
   base: "/nyarbot",
   integrations: [
     starlight({
-      title: "从 nyarbot 学 AI 应用工程",
-      description: "从语言模型的第一次调用开始，沿真实的 Telegram 机器人源码学习 AI 应用工程。",
+      title: "小猫咪也能学会的AI应用工程",
+      description:
+        "面向有编程基础的 AI 初学者，从模型调用到独立开发，以渐进式实践学习 AI 应用工程。",
       defaultLocale: "root",
       locales: {
         root: { label: "简体中文", lang: "zh-CN" },

@@ -152,3 +152,6 @@ tmp/
 opencode.json
 admin-web/test-results/
 admin-web/playwright-report/
+
+# Dedicated teaching assistant workspace (contains source text and proposals)
+website/course-workspace/
