@@ -55,7 +55,7 @@ docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml
   -f compose.voice.yaml -f compose.admin.yaml up -d --no-deps nyarbot admin-web
 ```
 
-仅绑定 `127.0.0.1:20911`；部署前重新核对该端口未占用。网站镜像用固定 Node 26.15.0，非 root、只读根目录、资源限额。构建阶段安装 Python、make 和 C++ 编译器供 `better-sqlite3` 编译，运行阶段不复制工具链。机器人仍使用原有运行时及依赖。
+仅绑定 `127.0.0.1:20911`；部署前重新核对该端口未占用。网站镜像用固定 Node 26.15.0，非 root、只读根目录、资源限额。构建阶段安装 Python、make 和 C++ 编译器供 `better-sqlite3` 编译，运行阶段不复制工具链，但保留 Node 所需的 `libatomic1`。镜像构建最后以非 root 用户实际启动 Node 和内存 SQLite，避免只构建不检查运行库。机器人仍使用原有运行时及依赖。
 
 管理 socket 位于 `data/admin-runtime/admin.sock`，机器人读写、网站只读挂载目录；访问还需独立随机密钥。服务只提供白名单 RPC，不提供 Shell、任意 SQL、文件访问或重启其他服务的能力。
 

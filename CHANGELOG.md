@@ -21,6 +21,7 @@
 - Reset and control console task dates to prevent submitting a hidden date from an earlier dialog.
 - Record task failures with a task ID; return safe actionable reasons while keeping unknown exception details out of the web UI.
 - Resume proactive scheduling immediately after a pause/resume cycle.
+- Include Node 26's required `libatomic1` runtime library in the website image and execute Node/native SQLite as the non-root runtime user during the build, so a build cannot pass with an unstartable runtime.
 
 ### Compatibility and release gates
 
