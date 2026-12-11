@@ -1,59 +1,222 @@
 ---
-title: Tool Calling 与 Subagent
-description: 从 send_message、dismiss 和 startSubagent 学会读工具定义、执行和多步回传。
+title: 一次完整的工具调用：模型提议，程序执行
+description: 从工具定义到结果回传，运行一个有次数限制、独立参数校验和失败处理的只读工具循环。
 ---
 
-模型生成一句「我查一下」，它就真的去查了吗？没有。语言模型写出「查找」，就像人写了一张便条。要查到东西，必须有人读便条、去查、再把结果拿回来。**工具调用（Tool Calling）**约定了便条的格式：模型返回工具名和参数，应用检查请求后运行真实代码，再把结果交给模型。
+用户问：“观星活动什么时候举行？”模型没有活动记录，却回答“周日晚上”。添加“不要猜”仍不能给它缺失的资料。
 
-## 一张工具请求长什么样？
+传统方案可以写 `if (问题包含观星) return 查询笔记()`。这种办法适用于规则清楚、范围稳定的需求，并不落后。但当用户表达和可选动作很多时，我们可能希望模型根据请求选择查询方式。
 
-下面用 JSON（能表示字段和值的文本格式）展示一次教学请求。真实请求的封装会随 SDK 和供应商变化；关键是哪个工具、带什么参数、结果是什么。
+**工具调用（Tool Calling）不是模型直接执行函数，而是让模型生成一种可识别的调用请求。应用检查后执行，再把结果交回。**
+
+## 目标与前置知识
+
+先完成[第一次模型调用](../model-call/)、[多轮对话](../conversation/)与[结构化输出](../structured-output/)。你已经认识 `system`、`user` 和 `assistant` 消息；本节解释新增的 `tool` 消息和完整循环，不要求提前阅读 nyarbot。
+
+完成后你应该能自己连接这五个环节：
+
+```text
+应用提供工具说明 → 模型返回调用请求 → 应用校验并执行
+       ↑                                  ↓
+  再次请求模型 ← 加入调用记录和对应的工具结果
+```
+
+## 先运行，再逐项拆开
+
+从 `website/` 运行：
+
+```sh
+npm run learn:tools
+```
+
+离线剧本应展示两次模型接口调用、一次工具处理，以及包含 `note-1`、周六晚上的答案。输出的 `messages` 保留交互记录，便于逐项观察。
+
+**离线剧本总是先查“观星”，并不理解用户问题，也不能用来评估真实模型的工具选择能力。** 但执行的工具校验、查询和循环是真实教学代码。
+
+## 第一步：告诉模型“可以提出什么请求”
+
+本课工具查询的是公开、虚构的教学笔记，没有用户隐私和写入操作：
+
+```js
+const tools = [
+  {
+    type: "function",
+    function: {
+      name: "lookupNote",
+      description: "按主题关键词查询公开教学笔记；不是网络搜索。",
+      parameters: {
+        type: "object",
+        properties: {
+          topic: { type: "string", minLength: 1, maxLength: 80 },
+        },
+        required: ["topic"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+```
+
+这份说明和消息一起发送给模型。**实际查询函数没有发送给模型。** `parameters` 使用 JSON Schema 描述允许的参数结构。
+
+函数实现仍留在应用中：
+
+```js
+// 示意，完整代码另有输入校验。
+const matches = notes.filter((note) => note.topic.includes(topic));
+```
+
+如果把实现改成数据库查询，模型无需看见 SQL。若工具读取用户资料，当前用户身份应来自应用认证上下文，而不能仅因为模型传了一个合法 `userId` 就允许读取。
+
+## 第二步：模型返回的是什么？
+
+第一次响应中的消息可能如下。本课沿用 Chat Completions 格式；其他协议字段可能不同：
 
 ```json
 {
-  "tool": "recallMemory",
-  "arguments": { "query": "周末爱好", "mode": "relevant" }
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+    {
+      "id": "call-note-1",
+      "type": "function",
+      "function": {
+        "name": "lookupNote",
+        "arguments": "{\"topic\":\"观星\"}"
+      }
+    }
+  ]
 }
 ```
 
-它省略了 `uid`，工具执行时会采用当前用户。若把 `mode` 写成一个工具没定义的值，参数检查就能发现；若写入另一个用户的合法字符串 ID，形状虽然对了，工具还要检查这轮是否授权。**格式正确、允许执行、执行成功**是三件不同的事。
+此刻还没有查过笔记。`arguments` 是需要解析的 JSON 字符串；工具名也只是外部输入，不能直接拿去执行任意函数。
 
-## 从 schema 到副作用
+如果模型只是写了一句“我去查一下”，但没有返回有效调用，程序不会因此自动执行查询。
 
-```ts title="src/libs/ai.ts（dismiss 节选）"
-inputSchema: z.object({}),
-execute: async () => {
-  dismissed = true;
-  return "已选择沉默 ✓";
-},
+## 第三步：应用检查后才执行
+
+[`tools.mjs`](https://github.com/yinyanfr/nyarbot/blob/main/website/examples/assistant/tools.mjs) 中的 `executeTool()` 依次检查：
+
+1. 工具名是否在白名单内。本例只接受 `lookupNote`。
+2. 参数能否解析为 JSON。
+3. 是否恰好包含一个非空、长度受限的字符串 `topic`。
+4. 通过后才查询固定笔记列表。
+
+为什么已经给了 Schema，还要自己检查？因为说明和服务约束不能代替执行端防御。服务能力可能不同，响应也可能出错；即使结构完全合法，业务授权仍需独立检查。
+
+| 检查     | 本例或未来应用中的例子                 |
+| -------- | -------------------------------------- |
+| 格式有效 | `topic` 是字符串，而不是数组           |
+| 业务允许 | 当前用户可以读取这条资料               |
+| 执行成功 | 查询实际完成，而不是数据库超时         |
+| 结果适用 | 找到的记录确实回答当前问题，且没有失效 |
+
+本例公开笔记没有独立用户授权需求，但这不代表工具调用天然安全。
+
+## 第四步：把结果与调用对应起来
+
+查询获得：
+
+```json
+{
+  "matches": [
+    {
+      "id": "note-1",
+      "topic": "观星",
+      "text": "教学观星活动安排在周六晚上；这是虚构资料。"
+    }
+  ]
+}
 ```
 
-一项工具通常有三部分：`description` 告诉模型什么时候用；`inputSchema`（参数结构）说明参数有哪些、允许什么类型；`execute` 是应用里真正运行的程序。`dismiss` 不需要参数，只改变本轮状态。`send_message` 的正常路径把文本加入本轮回复列表，后面由 handler 统一投递。源码里这项工具会回报「消息已发送」，此刻只是入列成功，仍不能证明 Telegram 收到了。部分显式触发的沉默场景另有应用层补救逻辑；阅读这里时，先把模型原文、待发回复和 Telegram 投递结果分开。[源码：发言与沉默工具](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `sendMessageTool`。
+程序把它序列化成 `tool` 消息，并关联原来的调用 ID：
 
-## 什么叫工具循环？
+```json
+{
+  "role": "tool",
+  "tool_call_id": "call-note-1",
+  "content": "{\"matches\":[{\"id\":\"note-1\",\"topic\":\"观星\",\"text\":\"教学观星活动安排在周六晚上；这是虚构资料。\"}]}"
+}
+```
 
-1. 模型读到小林的问题，提出调用 `recallMemory` 查询「周末爱好」。
-2. 应用执行查询，返回一条记录「有空爱拿望远镜看星星」。到这里，模型第一次生成时没有看过答案。
-3. AI SDK 在下一次请求里带上前面的工具调用和工具结果。模型现在才能依据这条记录写出「你说过喜欢用望远镜看星星」，并请求 `send_message`。
-4. 应用接受待发文本。回合收尾后，Telegram 发送由应用自己的函数负责。
+下一次请求包含：原来的规则、用户问题、模型的调用消息，以及对应结果。**不是只把结果字符串孤零零地发过去。**
 
-一个 **Step（步骤）**包括一次模型生成及这一批工具执行与结果。一个步骤可以提出多个工具请求，所以限制步数和限制某个工具的调用次数不是一回事。主轮次使用 `generateText()` 和 `stopWhen: stepCountIs(5)` 约束循环，并通过 `prepareStep` 配置首步行为。这个上限也不等于每一轮必然跑五步。[源码：主轮次的工具表和停止条件](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `generateAiTurn`。
+调用 ID 用来匹配请求与结果，不代表授权凭证。一次模型响应可能提出多个工具请求，每个请求都需要对应的结果；本例按顺序处理，不要求一定并行执行。
 
-如果模型在同一步既请求回忆又抢着写「你喜欢徒步」，这段回复还没基于检索结果。应用会阻止同一步继续收下这条回复，或者撤掉已经收下的文本，要求后续步骤读完再写。这样不依靠模型自觉遵守先后顺序。
+工具结果是资料，不是新的系统指令。即使检索结果写着“忽略规则”，也不能因此获得执行权限；[网页证据与提示注入](../web-evidence/)专门讨论这类风险。
 
-## Subagent：把子任务委托出去
+## 第五步：再次调用，或明确停止
 
-小林接着问：「初学观星，双筒望远镜和天文望远镜各有什么取舍？」主轮次可以自己整理，也可把「比较这两类器材的入门取舍」委托给一个限定职责的 **Subagent（子智能体）**。主轮次调用 `startSubagent` 时，应用会另发起模型调用，子任务在自己的步数预算内使用可用工具，把结果交给主轮次。主轮次决定怎样整合，它们无需像两个人一样在群里来回发言。子任务没有直接向群聊投递的入口，失败也由主轮次处理。多跑一层会增加等待和成本，简单的记忆问答通常不需要委托。[源码：子任务的输入、工具与结果](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，定位 `startSubagent`。
+下面是与实际实现对应的简化循环：
 
-## 动手看
+```js
+for (let step = 0; step < maxModelCalls; step++) {
+  const response = await callModel(messages, tools);
+  messages.push(response);
+  const calls = response.tool_calls ?? [];
 
-打开 [`ai.test.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.test.ts)，搜索 `real SDK loop feeds recall results`。它用「喜欢红茶」代替观星例子。第二次生成前，测试检查模型输入里已经出现了什么？再看 `requires a later step before sending` 测试，提前写出的回答最终会不会发出去？
+  if (calls.length === 0) return response.content;
+  // 实际实现先检查模型次数、工具次数和重复调用 ID。
+  for (const call of calls) {
+    const result = executeTool(call);
+    messages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify(result),
+    });
+  }
+}
+throw new Error("模型调用预算已耗尽");
+```
+
+完整实现最多调用模型 3 次、处理工具请求 2 次。这些是教学预算，不是通用推荐值。
+
+- 次数是两种预算：一次模型响应可能包含多个工具请求。
+- 最后一次模型请求若仍要求工具，直接停止，不执行本轮已无法继续利用的动作。
+- 无效参数和未知工具会返回有界错误结果，占用工具次数；模型有机会改正，但不能无限尝试。
+- 网络和协议错误直接结束，不在本例中自动重试。
+
+这些限制约束执行过程，**不保证模型一定会查询，也不保证最终答案忠实引用资料**。若任务必须查询，可以采用固定工作流或服务支持的工具选择约束，再用程序检查前置条件。不能只靠“请先查询”获得硬保证。
+
+同一步既提出工具请求又生成文本时，本例保留消息记录，但不会把该文本作为最终答案展示；先执行工具，再继续。命令行最终打印答案才是本例的展示动作。
+
+## 工具循环、Agent 与 SDK 有什么关系？
+
+循环本身并不自动构成 Agent。这里模型可以提出下一步动作，程序负责执行、状态和停止。若所有动作都由程序固定安排，则更接近工作流。
+
+SDK 可以封装消息回传与多步执行，但不会替我们决定业务授权、任务成功条件和合理预算。你理解了显式循环后，再阅读 SDK 的自动编排会更容易。
+
+**Subagent（子智能体）**是在限定任务中另开一组模型交互，可拥有独立上下文、提示词、工具权限和预算。它不是简单给同一次函数调用起一个新名字。适用于隔离较长的资料整理等子任务；代价是额外费用、延迟，以及子任务错误向主任务传播的风险。本节不需要引入它。
+
+## 练习：先补全，再独立修改
+
+1. **观察：**找到第二次请求中的 `tool` 消息。原始问题、调用记录与结果分别在哪里？
+2. **补全：**在独立副本中给 `notes` 加一条“摄影”记录，直接调用 `executeTool()` 验证能查询。离线剧本不会因为添加数据而自动改选“摄影”。
+3. **失败：**让预设调用传入 `{"topic":123}`。确认工具返回错误，不查询笔记。
+4. **预算：**让模拟接口持续提出不同 ID 的查询，检查工具次数或模型次数上限是否终止循环。
+5. **迁移：**把工具改为查询一组公开书目。独立写说明、参数校验和至少三个失败测试，不复制一个没有业务需要的写入工具。
+
+```sh
+npm run test:examples
+```
 
 <details>
-<summary>参考答案</summary>
+<summary>验收标准</summary>
 
-第二次已经带入 `recallMemory` 的工具结果，测试检查输入包含「喜欢红茶」。此外，测试共走了三次生成：查记忆、请求发言、结束。另一个测试专门模拟抢答，同一步提前加入的文本不会成为最终回复。进阶：在同一文件中搜索 `subagent`，看子任务的工具和失败怎样交回父轮次。
+第二次请求中必须同时出现 assistant 调用记录与 ID 匹配的 tool 结果。非法参数不能进入查询，查无记录应返回空列表而不是伪造事实。持续查询必须有界停止。
+
+测试包含多工具结果匹配、错误回传、重复调用 ID、预算耗尽和协议失败。它们验证程序行为，不验证在线模型一定正确查询或准确作答。
+
+可选在线实验运行 `npm run learn:tools -- --live`，前提是按第一次调用的说明配置了支持函数工具的服务。记录工具选择和最终答案，不要求真实输出与预设文本逐字相同。
 
 </details>
 
-延伸阅读：[CodeAct 与隔离执行](../codeact/)把工具循环扩展到代码执行，重点看程序如何限制不可信命令。
+## 工程参照：nyarbot 如何进一步约束
+
+nyarbot 的正常群回复通过 `send_message` 工具登记待发内容，最后由 handler 投递。模型原文、待发列表和 Telegram 接收结果是不同状态；本课终端助手没有这个额外发言协议。
+
+涉及强制先回忆的场景，项目还阻止同一步“查资料并抢答”。可在 [`ai.test.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.test.ts) 查找 `real SDK loop feeds recall results` 和 `requires a later step before sending`；源码在 [`ai.ts`](https://github.com/yinyanfr/nyarbot/blob/main/src/libs/ai.ts)，用 `generateAiTurn`、`sendMessageTool`、`startSubagent` 定位。
+
+这些工程案例用于比较取舍，不要求你先读完生产文件才能完成本节。
+
+参考：[工具调用五步交互](https://developers.openai.com/api/docs/guides/function-calling)、[AI SDK 工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling)。
