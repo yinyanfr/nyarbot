@@ -305,6 +305,37 @@ test("shared event directory and exact concepts are untrusted context; lookup pr
   assert.equal(reply.action, "dismiss");
 });
 
+test("bot autobiographical recall uses the unified bot target even without a current directory", async () => {
+  let userReads = 0;
+  const fake = scripted([
+    async (call) => {
+      const prepare = call.prepareStep as (params: { stepNumber: number }) => Promise<unknown>;
+      assert.deepEqual(await prepare({ stepNumber: 0 }), {
+        toolChoice: { type: "tool", toolName: "recallMemory" },
+      });
+      const found = await runTool(call, "recallMemory", {
+        query: "高中",
+        mode: "relevant",
+        limit: 3,
+      });
+      assert.match(JSON.stringify(found), /猫已经毕业/);
+      await runTool(call, "send_message", { text: "猫上过高中。" });
+      return result("", ["recallMemory"]);
+    },
+  ]);
+  fake.dependencies.recallUserMemories = async () => {
+    userReads++;
+    return [];
+  };
+  fake.dependencies.knowledge!.searchKnowledge = async (query) => {
+    assert.equal(query.kind, "event");
+    assert.equal(query.activeOnly, false);
+    return [{ type: "bot_experience", summary: "猫已经毕业", lifecycle: "completed" }];
+  };
+  await turn(fake.dependencies, { userMessage: "你以前上过高中吗？" });
+  assert.equal(userReads, 0);
+});
+
 test("knowledge writes require current authenticated source, are bounded, and are disabled on retries", async () => {
   let writes = 0;
   const answers: unknown[] = [];
@@ -1693,50 +1724,84 @@ describe("main turn architecture", () => {
     assert.match(geminiDiaryModel.modelId, /gemini-4-hydrogen/);
   });
 
-  test("Twitter retries three times then sends an explicit failure without generating guesses", async () => {
-    const twitter = scripted([]);
+  test("Twitter fetch failure continues generation from quoted text without inventing tweet content", async () => {
+    const twitter = scripted([
+      async (call) => {
+        const prompt = JSON.stringify(call.messages);
+        assert.match(prompt, /引用文字：这只猫在晒太阳/);
+        assert.match(prompt, /twitter_read_failure/);
+        assert.match(prompt, /不得臆测未读取的推文内容/);
+        await runTool(call, "send_message", { text: "光看这段描述就很惬意喵。" });
+        return result("", ["send_message"]);
+      },
+    ]);
     let requests = 0;
     twitter.dependencies.fetch = async () => {
       requests++;
       return new Response("", { status: 503 });
     };
-    assert.deepEqual(
-      await turn(twitter.dependencies, {
-        userMessage: "看看链接",
-        urls: ["https://x.com/cat/status/1"],
-        allowRichContentTools: true,
-      }),
-      {
-        action: "send",
-        messages: ["推特内容读取失败了，重试三次后还是没能读到，请稍后再试喵。"],
-        stickerFileId: null,
-      },
-    );
+    const response = await turn(twitter.dependencies, {
+      userMessage:
+        "<current_turn><text>好悠闲</text><reply_to>引用文字：这只猫在晒太阳 https://x.com/cat/status/1</reply_to></current_turn>",
+      urls: ["https://x.com/cat/status/1"],
+      allowRichContentTools: true,
+    });
+    assert.equal(response.action, "send");
+    if (response.action === "send") {
+      assert.deepEqual(response.messages, ["光看这段描述就很惬意喵。"]);
+    }
     assert.equal(requests, 4);
-    assert.equal(twitter.calls.length, 0);
+    assert.equal(twitter.calls.length, 1);
   });
 
-  test("Twitter protection sends a failure without bypassing the fetch gate; passive turns stay silent", async () => {
-    const twitter = scripted([]);
+  test("Twitter protection preserves quoted text and images without bypassing fetch gates", async () => {
+    const image = "data:image/png;base64,eA==";
+    const twitter = scripted([
+      async (call) => {
+        const prompt = JSON.stringify(call.messages);
+        assert.match(prompt, /引用中的猫正在晒太阳/);
+        assert.match(prompt, /twitter_read_failure/);
+        assert.ok(prompt.includes(image));
+        assert.match(
+          String(await runTool(call, "fetchUrlContent", { url: "https://x.com/cat/status/1" })),
+          /保护/,
+        );
+        await runTool(call, "send_message", { text: "图片里的猫好放松喵。" });
+        return result("", ["send_message"]);
+      },
+      async (call) => {
+        assert.match(JSON.stringify(call.messages), /twitter_read_failure/);
+        assert.match(
+          String(await runTool(call, "fetchUrlContent", { url: "https://x.com/cat/status/1" })),
+          /主动插话场景不可抓取链接/,
+        );
+        await runTool(call, "send_message", { text: "这段描述好悠闲。" });
+        return result("", ["send_message"]);
+      },
+    ]);
     twitter.dependencies.fetch = async () => {
       assert.fail("protected or passive turn must not fetch");
     };
     const protectedResult = await turn(twitter.dependencies, {
+      userMessage:
+        "<current_turn><text>你看呢</text><reply_to>引用中的猫正在晒太阳 https://x.com/cat/status/1</reply_to></current_turn>",
       urls: ["https://x.com/cat/status/1"],
       allowRichContentTools: true,
       allowWebSearch: false,
+      mediaRefs: [{ type: "image", source: "reply_to", fileId: "quoted-cat" }],
+      resolveTelegramFileAsDataUrl: async () => image,
     });
     assert.equal(protectedResult.action, "send");
     if (protectedResult.action === "send") {
-      assert.match(protectedResult.messages.join(""), /读取失败.*保护/);
+      assert.deepEqual(protectedResult.messages, ["图片里的猫好放松喵。"]);
     }
-    assert.deepEqual(
-      await turn(twitter.dependencies, {
-        urls: ["https://x.com/cat/status/1"],
-        allowRichContentTools: false,
-      }),
-      { action: "dismiss", dismissReason: "twitter_fetch_failed" },
-    );
+    const passiveResult = await turn(twitter.dependencies, {
+      userMessage: "<reply_to>引用中的猫正在晒太阳 https://x.com/cat/status/1</reply_to>",
+      urls: ["https://x.com/cat/status/1"],
+      allowRichContentTools: false,
+    });
+    assert.equal(passiveResult.action, "send");
+    assert.equal(twitter.calls.length, 2);
   });
 
   test("Twitter retry success continues with verified content and stops retrying", async () => {
@@ -1764,6 +1829,29 @@ describe("main turn architecture", () => {
     });
     assert.equal(response.action, "send");
     assert.equal(requests, 3);
+  });
+
+  test("one failed Twitter link preserves another link's verified content", async () => {
+    const twitter = scripted([
+      async (call) => {
+        const prompt = JSON.stringify(call.messages);
+        assert.match(prompt, /verified first tweet/);
+        assert.match(prompt, /twitter_read_failure/);
+        await runTool(call, "send_message", { text: "第一条读到了，第二条暂时读不到。" });
+        return result("", ["send_message"]);
+      },
+    ]);
+    twitter.dependencies.fetch = async (url) =>
+      String(url).endsWith("/1")
+        ? Response.json({ code: 200, status: { type: "status", text: "verified first tweet" } })
+        : new Response("", { status: 503 });
+    const response = await turn(twitter.dependencies, {
+      userMessage: "看看这两条链接",
+      urls: ["https://x.com/cat/status/1", "https://x.com/cat/status/2"],
+      allowRichContentTools: true,
+    });
+    assert.equal(response.action, "send");
+    assert.equal(twitter.calls.length, 1);
   });
 
   test("required search retries once, uses disabled stable tool, and subagent is isolated", async () => {

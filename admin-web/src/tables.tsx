@@ -57,9 +57,14 @@ const names: Record<string, string> = {
   diary_observations: "结构化观察",
   diary_generation_records: "生成记录",
   diary_publications: "发布记录",
-  knowledge_records: "事件与概念",
+  knowledge_records: "记忆检索投影（编辑入口）",
+  bot_experiences: "猫的经历",
+  bot_experience_updates: "经历关键进展",
+  bot_experience_evidence: "经历来源",
+  group_concepts: "群内概念",
+  knowledge_legacy_archive: "旧事件迁移档案",
   knowledge_revisions: "知识修订",
-  bot_rules: "长期规则",
+  bot_rules: "长期设定",
   runtime_events: "运行事件",
   runtime_turns: "AI 轮次",
   runtime_group: "群上下文",
@@ -75,7 +80,14 @@ const groups: Record<string, string[]> = {
     "diary_publications",
     "diary_notification_deliveries",
   ],
-  knowledge: ["knowledge_records"],
+  knowledge: [
+    "bot_experiences",
+    "group_concepts",
+    "knowledge_records",
+    "bot_experience_updates",
+    "bot_experience_evidence",
+    "knowledge_legacy_archive",
+  ],
   rules: ["bot_rules"],
 };
 const templates: Record<string, Record<string, unknown>> = {
@@ -162,6 +174,12 @@ function draftFor(table: string, row?: Record<string, unknown>) {
       ? { ...common, scope: value.scope, aliases: value.aliases }
       : {
           ...common,
+          retentionReason: value.retentionReason,
+          currentState: value.currentState ?? null,
+          continuityNotes: value.continuityNotes ?? null,
+          validity: value.validity ?? "valid",
+          updateType: "progress",
+          supersedesUpdateId: null,
           category: value.category,
           subjectUid: value.subjectUid,
           participants: value.participants,
@@ -171,7 +189,13 @@ function draftFor(table: string, row?: Record<string, unknown>) {
         };
   }
   if (table === "bot_rules")
-    return { content: row.content, reason: row.reason, category: row.category };
+    return {
+      content: row.content,
+      reason: row.reason,
+      category: row.category,
+      ...(row.setting_key ? { key: row.setting_key } : {}),
+      operation: row.operation ?? "supplement",
+    };
   return {};
 }
 function cell(value: unknown) {

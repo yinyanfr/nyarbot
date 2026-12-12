@@ -67,6 +67,11 @@ export function browseTable(db: SqliteDatabase, name: string, query: URLSearchPa
     knowledge_records: { kind: "kind", status: "status" },
     knowledge_revisions: { recordId: "record_id" },
     knowledge_embeddings: { recordId: "record_id" },
+    bot_experiences: { lifecycle: "lifecycle", validity: "validity" },
+    bot_experience_updates: { recordId: "experience_id" },
+    bot_experience_evidence: { recordId: "experience_id" },
+    group_concepts: { status: "status" },
+    knowledge_legacy_archive: { destination: "destination" },
   };
   for (const [parameter, column] of Object.entries(filters[name] ?? {})) {
     const value = query.get(parameter);

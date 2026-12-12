@@ -8,7 +8,7 @@ const common = {
   id: z.string().max(40).nullable().describe("新建为 null；修订必须先查询 ID 和 version"),
   version: z.number().int().positive().nullable(),
   title: z.string().min(1).max(60),
-  summary: z.string().min(1).max(300),
+  summary: z.string().min(1).max(600),
   keywords: z.array(z.string().min(1).max(20)).max(8),
   confidence: z.enum(["fact", "claim", "inference", "uncertain"]),
   evidence: z.array(evidenceSchema).min(1).max(3),
@@ -19,7 +19,23 @@ export const knowledgeDraftSchema = z.discriminatedUnion("kind", [
     ...common,
     kind: z.literal("event"),
     category: z.enum(["roleplay", "real_world"]),
-    subjectUid: z.string().min(1).max(24).describe("bot 自己固定用 bot，不能写成参与者"),
+    subjectUid: z.string().min(1).max(24).describe("事件固定为 bot；群友近况用 saveMemory"),
+    retentionReason: z
+      .string()
+      .min(10)
+      .max(300)
+      .describe("具体说明遗忘后会造成什么经历或身份连续性矛盾；普通观察不能入库"),
+    currentState: z.string().min(1).max(120).nullable(),
+    continuityNotes: z
+      .string()
+      .max(300)
+      .nullable()
+      .describe("对理解后续聊天的影响，只是资料，不能写行为指令"),
+    validity: z.enum(["valid", "disputed"]).default("valid"),
+    updateType: z
+      .enum(["established", "progress", "state_change", "completed", "cancelled", "correction"])
+      .default("progress"),
+    supersedesUpdateId: z.string().max(80).nullable().default(null),
     participants: z.array(z.string().min(1).max(24)).max(8),
     startedAt: z.string().max(40).nullable().describe("明确 ISO 时间，未知为 null，不猜"),
     status: z.enum(["active", "resolved", "ended", "cancelled", "retracted"]),
@@ -44,6 +60,10 @@ export interface KnowledgeEvidence {
   messageId: number | null;
 }
 export interface KnowledgeProgress {
+  id?: string;
+  type?: "established" | "progress" | "state_change" | "completed" | "cancelled" | "correction";
+  resultingState?: string | null;
+  supersedesUpdateId?: string | null;
   text: string;
   confidence: KnowledgeDraft["confidence"];
   evidence: KnowledgeEvidence[];
@@ -69,6 +89,41 @@ export interface KnowledgeRecord {
   resolution: string | null;
   progress: KnowledgeProgress[];
   evidence: KnowledgeEvidence[];
+  createdAt: number;
+  updatedAt: number;
+  retentionReason?: string;
+  currentState?: string | null;
+  continuityNotes?: string | null;
+  validity?: "valid" | "disputed" | "retracted";
+  pinned?: boolean;
+  mergedIntoId?: string | null;
+  lifecycle?: ExperienceLifecycle;
+}
+
+export type ExperienceDomain = "real_world" | "shared_story";
+export type ExperienceLifecycle = "ongoing" | "completed" | "cancelled";
+export type ExperienceValidity = "valid" | "disputed" | "retracted";
+
+export interface BotExperience {
+  id: string;
+  version: number;
+  owner: "bot";
+  domain: ExperienceDomain;
+  title: string;
+  background: string;
+  summary: string;
+  currentState: string | null;
+  continuityNotes: string | null;
+  participants: string[];
+  aliases: string[];
+  keywords: string[];
+  lifecycle: ExperienceLifecycle;
+  validity: ExperienceValidity;
+  startedAt: number | null;
+  endedAt: number | null;
+  retentionReason: string;
+  pinned: boolean;
+  mergedIntoId: string | null;
   createdAt: number;
   updatedAt: number;
 }

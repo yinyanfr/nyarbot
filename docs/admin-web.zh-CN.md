@@ -34,7 +34,13 @@
 - 「数据库」仍保留所有原始表入口，用于核对结构、外键和只读内部数据。关联跳转会清空原列表的页码、搜索和排序；详情中的外键跳转携带目标字段和值。
 - 详情以人类可读方式展示，不改变编辑协议：业务编辑仍使用专用 JSON 表单，保留修订、撤销和版本冲突校验。日期使用网站展示格式，JSON 数值不可改成字符串。
 
-### 控制台操作的实际效果
+### v8 经历与只读投影
+
+1.5.0 的数据库浏览器可查看 `bot_experiences`、`bot_experience_updates`、`bot_experience_evidence`、`group_concepts` 和 `knowledge_legacy_archive`；这些结构化／内部表只读。修改经历或概念仍通过 `knowledge_records` 的专用业务入口，校验来源与版本后同事务同步阶段、结构化状态和检索投影，不分别手工修改两份数据。
+
+内部 `event` 名称为兼容接口：新经历主体固定 bot，群友近况仍归用户记忆。生命周期与有效性分开，completed 不是遗忘。`setting_review` 是旧材料归档，不等于有效规则或自动待审候选；查看归档不补发日记。设定变更另走授权规则入口。
+
+### 控制台提交与交付
 
 点击卡片按钮只打开配置／说明窗口，**不立即执行**。核对日期、目的地及效果，输入「确认」后点击执行按钮才会创建任务；取消窗口不提交。
 
@@ -78,6 +84,8 @@ chmod 0400 data/admin-runtime/key
 
 将 `compose.admin.yaml` 加在现有生产 overlays 后面；保留原有 local-api、codeact、voice 配置：
 
+**从 v7 升级到 1.5.0 时，不要直接执行下面的启动命令。** 先按 [v8 指南](memory-v8.zh-CN.md)停写、备份、迁移与核验；新机器人启动本身会升级 schema。下面命令用于完成前置步骤后的构建／启动。
+
 ```bash
 docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml \
   -f compose.voice.yaml -f compose.admin.yaml build nyarbot admin-web
@@ -89,7 +97,7 @@ docker compose -f compose.yaml -f compose.local-api.yaml -f compose.codeact.yaml
 
 管理 socket 位于 `data/admin-runtime/admin.sock`，机器人读写、网站只读挂载目录；访问还需独立随机密钥。服务只提供白名单 RPC，不提供 Shell、任意 SQL、文件访问或重启其他服务的能力。
 
-审计与任务记录在 `data/admin-audit.sqlite`，会话在 `data/admin-web/web.sqlite`；二者不改变生产机器人数据库 schema v7。已有机器人加密备份仅覆盖机器人数据库，部署/运维备份需要另行包含网站数据和审计（SQLite 应使用在线快照或停写备份）。
+审计与任务记录在 `data/admin-audit.sqlite`，会话在 `data/admin-web/web.sqlite`；二者独立于机器人数据库（1.5.0 为 v8）。已有机器人加密备份仅覆盖机器人数据库，部署/运维备份需要另行包含网站数据和审计（SQLite 应使用在线快照或停写备份）。
 
 ## Nginx
 
@@ -123,10 +131,10 @@ npm run test:e2e
 
 - 本机及 HTTPS `/healthz` 正常，未登录 `/api/me` 和管理 API 返回 401；页面 CSP 不含 `unsafe-eval`。
 - 管理员与普通用户分别进行真实 Telegram 登录；普通用户不能从直接 API 请求绕过权限。自动化测试使用 Widget 替身，不能代替真实回调验收。BotFather `/setdomain` 需由机器人所有者确认。
-- 核对机器人版本、SQLite v7、业务表可读及网站无 Bot Token／生产数据库挂载；共享容器、broker 和断网 worker 保持不变。
+- 核对机器人版本、SQLite v8、迁移归属／计数及业务表可读；网站无 Bot Token／生产数据库挂载，共享容器、broker 和断网 worker 保持不变。
 - 网站 JS 当前仍有构建体积警告；不影响构建通过，但首次加载较大。日志是有限内存摘要，不能代替持久化运维日志。
-- 逐项发布门禁和备份／回滚步骤见[1.4.0 发布指南](release-1.4.0.zh-CN.md)；首次安装配置仍可参考 [1.3.0](release-1.3.0.zh-CN.md)。
+- 逐项发布门禁和备份／回滚步骤见[1.5.0 发布指南](release-1.5.0.zh-CN.md)；历史版本指南不适用于 v8 降级。
 
 ## 回滚
 
-停止网站容器；移除 Nginx 站点或恢复原配置并 reload。恢复部署前机器人镜像和 Compose overlays，仅重建 `nyarbot`。保留机器人数据库 v7 的新增业务数据以及网站会话/审计文件；不要恢复旧数据库覆盖新数据。无需重启 Engine、broker、Telegram Bot API、Ollama 或 Docker。
+停止网站容器，需要撤下网站时再移除或恢复 Nginx 配置并 reload。保留网站会话／审计文件以及机器人新增业务数据。v7 旧程序不能打开 v8：不能仅恢复旧机器人镜像；必须按 [v8 回滚边界](memory-v8.zh-CN.md)处理数据兼容。无需重启 Engine、broker、Telegram Bot API、Ollama 或 Docker。

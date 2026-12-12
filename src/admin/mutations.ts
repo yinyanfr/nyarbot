@@ -189,12 +189,22 @@ export async function mutateBusiness(input: unknown, actor: string) {
         content: text.max(300),
         reason: text.max(300),
         category: z.enum(["general", "persona"]),
+        key: z.string().max(90).optional(),
+        operation: z.enum(["override", "supplement"]).optional(),
       })
       .strict()
       .parse(data);
     return proposeBotRule(
       { uid: actor, chatId: config.tgAdminUid, messageId: 0, text: value.content },
-      { ...value, quote: value.content, ...(row ? { supersedesId: id } : {}) },
+      {
+        content: value.content,
+        reason: value.reason,
+        category: value.category,
+        quote: value.content,
+        ...(value.key !== undefined ? { key: value.key } : {}),
+        ...(value.operation !== undefined ? { operation: value.operation } : {}),
+        ...(row ? { supersedesId: id } : {}),
+      },
     );
   }
   throw new AdminError(400, "不支持的操作");

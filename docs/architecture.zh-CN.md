@@ -165,7 +165,7 @@ type AiTurnResult =
 
 ## 上下文管理
 
-- **持续事件与概念（SQLite v7）**：事件明确区分 bot/群友主体与剧情/现实；正式主被动轮共享持久摘要及近期事件，并注入有界活跃事件目录，详情通过 `searchEvents`、`searchConcepts` 检索。`rememberKnowledge` 和压缩增量写入校验来源、版本与 reset 代次。两库不赋予规则权威，不扩大用户记忆；详见 [设计与回滚说明](event-concept-memory.zh-CN.md)。
+- **自身经历与概念（SQLite v8）**：经历 owner 固定 bot，区分剧情／现实、生命周期／有效性，追加关键阶段与来源快照。结构化表与 `knowledge_records` 检索／后台投影同事务同步；已接受经历不按结束、180 天或旧 20 条容量淘汰。当前提示最多 8 条／1200 字符，历史通过 `recallMemory target=bot/user/concept/mixed` 按需召回，保留兼容知识工具。群友事实仍归用户记忆，日记观察与摘要不提升为经历或授权设定。写入校验来源、版本与 reset 代次；设定补充／覆盖另走 `bot_rules` 槽位审批。详见 [运行契约](event-concept-memory.zh-CN.md)及 [v8 迁移与回滚](memory-v8.zh-CN.md)。
 - **压缩保护**：程序保留旧版未解决事项及概念定义，不受新增条目格式限制；删除必须有明确直接用户证据，并在提交事务内重新校验最新来源。否定句不能关闭事件或删除待跟进事项。
 - **Runtime events**：SQLite `runtime_events` 是恢复、调试和 compaction 的主要来源，append-only 保存用户消息、编辑、命令、bot 输出和忽略原因。
 - **对话缓冲区**：内存环形缓冲区仍保留为热缓存和 proactive 快速扫描窗口；它不是唯一上下文来源，重启恢复依赖 SQLite runtime events 与 `runtime_group` 状态。

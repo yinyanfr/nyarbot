@@ -79,6 +79,12 @@ function event(
     status: "active",
     progress: "猫开始上课",
     resolution: null,
+    retentionReason: "猫正在上高中，遗忘会造成上学经历和后续校园话题前后矛盾。",
+    currentState: "正在上高中",
+    continuityNotes: null,
+    validity: "valid",
+    updateType: "progress",
+    supersedesUpdateId: null,
     ...overrides,
   };
 }
@@ -136,6 +142,86 @@ test("event directory keeps bot identity; details and scoped concepts survive re
         now,
       ),
     /重置/,
+  );
+});
+
+test("ordinary observations and user facts cannot establish bot experiences", async () => {
+  for (const text of ["今天揉了猫的耳朵", "我去上高中了", "猫上高中了吗？"]) {
+    const src = await source(text);
+    assert.throws(() => rememberKnowledge(event(src.evidence), src.scope, now), /持续背景/);
+  }
+  const src = await source("猫开始上高中了");
+  assert.throws(
+    () => rememberKnowledge(event(src.evidence, { retentionReason: "值得记" }), src.scope, now),
+    /结构/,
+  );
+  const saved = rememberKnowledge(event(src.evidence), src.scope, now);
+  const row = initDatabase().prepare("SELECT * FROM bot_experiences WHERE id=?").get(saved.id) as {
+    owner: string;
+    current_state: string;
+    domain: string;
+  };
+  assert.equal(row.owner, "bot");
+  assert.equal(row.current_state, "正在上高中");
+  assert.equal(row.domain, "shared_story");
+  // Source snapshots survive deletion of the raw runtime row.
+  initDatabase().prepare("DELETE FROM runtime_events").run();
+  assert.match(
+    String(initDatabase().prepare("SELECT quote FROM bot_experience_evidence").pluck().get()),
+    /开始上高中/,
+  );
+});
+
+test("a newly supplied start time stays synchronized with the structured experience", async () => {
+  const src = await source("猫开始上高中了");
+  const saved = rememberKnowledge(event(src.evidence), src.scope, now);
+  const db = initDatabase();
+  const storedStart = () =>
+    db.prepare("SELECT started_at FROM bot_experiences WHERE id=?").pluck().get(saved.id);
+  assert.equal(storedStart(), null);
+  const startedAt = now - 1000;
+  const revised = rememberKnowledge(
+    event(src.evidence, {
+      id: saved.id,
+      version: saved.version,
+      startedAt: new Date(startedAt).toISOString(),
+    }),
+    src.scope,
+    ++now,
+  );
+  assert.equal(revised.startedAt, startedAt);
+  assert.equal(storedStart(), startedAt);
+  const updated = rememberKnowledge(
+    event(src.evidence, { id: revised.id, version: revised.version }),
+    src.scope,
+    ++now,
+  );
+  assert.equal(updated.startedAt, startedAt);
+  assert.equal(storedStart(), startedAt);
+});
+
+test("disputed memories are searchable but not injected as settled current state", async () => {
+  const src = await source("猫开始上高中");
+  const saved = rememberKnowledge(event(src.evidence), src.scope, now);
+  const correction = await source("之前猫上高中的经历有争议，不确定是否成立");
+  const revised = rememberKnowledge(
+    event(correction.evidence, {
+      id: saved.id,
+      version: saved.version,
+      validity: "disputed",
+      updateType: "correction",
+      supersedesUpdateId: saved.progress[0]!.id!,
+      progress: "入学背景被明确质疑",
+    }),
+    correction.scope,
+    ++now,
+  );
+  assert.equal(activeEventDirectory(), "");
+  const results = await searchKnowledge({ kind: "event", id: revised.id }, undefined);
+  assert.match(JSON.stringify(results), /disputed/);
+  assert.equal(
+    initDatabase().prepare("SELECT count(*) FROM bot_experience_updates").pluck().get(),
+    2,
   );
 });
 
@@ -309,7 +395,7 @@ test("silence never ends events; explicit user result closes them without removi
   assert.equal((await searchKnowledge({ kind: "event", id: saved.id }, undefined)).length, 1);
   assert.equal(exactConcepts("午自助").length, 1);
   pruneKnowledge(initDatabase(), now + 181 * 86_400_000);
-  assert.equal((await searchKnowledge({ kind: "event", id: saved.id }, undefined)).length, 0);
+  assert.equal((await searchKnowledge({ kind: "event", id: saved.id }, undefined)).length, 1);
   assert.equal(exactConcepts("午自助").length, 1);
 });
 
@@ -342,7 +428,7 @@ test("negated completion cannot close an event even when the evidence quote omit
   assert.match(activeEventDirectory(), new RegExp(saved.id));
 });
 
-test("active capacity rejects new events, not updates, and process/revision/detail budgets are bounded", async () => {
+test("more than twenty experiences survive; prompt/detail budgets do not evict milestones", async () => {
   const src = await source("猫和大姐姐有一个持续事项");
   let first: KnowledgeRecord | undefined;
   for (let i = 0; i < 20; i++) {
@@ -353,11 +439,10 @@ test("active capacity rejects new events, not updates, and process/revision/deta
     );
     first ??= record;
   }
-  assert.throws(
-    () => rememberKnowledge(event(src.evidence, { title: "第21件" }), src.scope, now),
-    /活跃事件已满/,
-  );
-  assert.ok(activeEventDirectory().length <= 2000);
+  rememberKnowledge(event(src.evidence, { title: "第21件" }), src.scope, now);
+  assert.equal(initDatabase().prepare("SELECT count(*) FROM bot_experiences").pluck().get(), 21);
+  assert.ok(activeEventDirectory().length <= 1200);
+  assert.ok(activeEventDirectory().split("\n").length <= 8);
   let record = first!;
   for (let i = 0; i < 20; i++) {
     record = rememberKnowledge(
@@ -371,7 +456,14 @@ test("active capacity rejects new events, not updates, and process/revision/deta
       ++now,
     );
   }
-  assert.equal(record.progress.length, 12);
+  assert.equal(record.progress.length, 21);
+  assert.equal(
+    initDatabase()
+      .prepare("SELECT count(*) FROM bot_experience_updates WHERE experience_id=?")
+      .pluck()
+      .get(record.id),
+    21,
+  );
   assert.equal(record.progress[0]?.text, "猫开始上课");
   assert.ok(JSON.stringify(knowledgeDetail(record)).length <= 2000);
   assert.equal(
@@ -586,7 +678,7 @@ test("compaction persists bounded rejection diagnostics and emits one batch warn
         id: null,
         version: null,
         evidenceEventIds: src.scope.sourceIds,
-        reason: "主体或参与者缺少直接来源",
+        reason: "事件主体只能是 bot；群友事实请用用户记忆",
       },
       {
         draftIndex: 2,

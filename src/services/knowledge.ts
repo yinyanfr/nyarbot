@@ -19,8 +19,8 @@ import {
   type SemanticMemorySearch,
 } from "./memory-embeddings.js";
 import { logger } from "../libs/logger.js";
+import { syncStructuredKnowledge, experienceFromRecord } from "./experience-storage.js";
 
-const DAY = 86_400_000;
 export class KnowledgeValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -28,14 +28,13 @@ export class KnowledgeValidationError extends Error {
   }
 }
 export const KNOWLEDGE_LIMITS = {
-  activeEvents: 20,
-  historicalEvents: 120,
+  // Storage guard, not a 20-item active-memory budget. Existing entries are never evicted.
+  experiences: 2000,
   concepts: 300,
-  directoryChars: 2000,
+  directoryChars: 1200,
+  directoryEntries: 8,
   detailChars: 2000,
-  progressEntries: 12,
   revisions: 8,
-  historyDays: 180,
 } as const;
 
 interface Row {
@@ -98,6 +97,7 @@ export function retractKnowledgeAsAdmin(
       record.version - KNOWLEDGE_LIMITS.revisions,
     );
     db.prepare("DELETE FROM knowledge_embeddings WHERE record_id=?").run(id);
+    syncStructuredKnowledge(db, record);
     return record;
   })();
 }
@@ -128,14 +128,10 @@ export function knowledgeWriteScope(
   return { ...snapshot, sourceIds: rows.map((row) => row.firestore_id) };
 }
 
-export function pruneKnowledge(db = getDatabase(), now = Date.now()): void {
-  db.prepare("DELETE FROM knowledge_records WHERE status != 'active' AND ended_at < ?").run(
-    now - KNOWLEDGE_LIMITS.historyDays * DAY,
-  );
-  db.prepare(
-    `DELETE FROM knowledge_records WHERE kind = 'event' AND status != 'active' AND id NOT IN
-    (SELECT id FROM knowledge_records WHERE kind = 'event' AND status != 'active' ORDER BY updated_at DESC, id LIMIT ?)`,
-  ).run(KNOWLEDGE_LIMITS.historicalEvents);
+export function pruneKnowledge(_db = getDatabase(), _now = Date.now()): void {
+  void _db;
+  void _now;
+  // Accepted experiences and their source snapshots do not expire with time or silence.
 }
 
 function validEvidence(
@@ -282,7 +278,13 @@ export function rememberKnowledge(
     ...draft.keywords,
     ...(draft.kind === "concept"
       ? [draft.scope, ...draft.aliases]
-      : [draft.progress, draft.resolution ?? ""]),
+      : [
+          draft.progress,
+          draft.resolution ?? "",
+          draft.retentionReason,
+          draft.currentState ?? "",
+          draft.continuityNotes ?? "",
+        ]),
   ].join("\n");
   if (isPromptInjectionLike(text)) throw new KnowledgeValidationError("不能通过事件或概念保存指令");
   const db = getDatabase();
@@ -332,7 +334,15 @@ export function rememberKnowledge(
         throw new KnowledgeValidationError(`已有同名记录 ${duplicate.id}，请先查询并使用版本修订`);
       }
     }
+    if (
+      draft.kind === "event" &&
+      evidence.every((ref) => ref.uid === "bot") &&
+      draft.confidence === "fact"
+    )
+      throw new KnowledgeValidationError("机器人说过的内容只能记为声称或推测");
     if (draft.kind === "event") {
+      if (draft.subjectUid !== "bot")
+        throw new KnowledgeValidationError("事件主体只能是 bot；群友事实请用用户记忆");
       const participants = new Set([
         ...visibleParticipants(evidence, db),
         ...(previous?.participants ?? []),
@@ -340,6 +350,44 @@ export function rememberKnowledge(
       ]);
       if (![draft.subjectUid, ...draft.participants].every((uid) => participants.has(uid)))
         throw new KnowledgeValidationError("主体或参与者缺少直接来源");
+      if (!previous) {
+        // A current, direct human source must establish a bot-related continuity.
+        // A diary observation, arbitrary human fact or bot's own invention is insufficient.
+        const establishing = evidence.some((ref) => {
+          if (ref.uid === "bot") return false;
+          const direct = directSourceText(ref, db);
+          const normalized = direct.replaceAll(`@${config.botUsername}`, "猫");
+          return (
+            !/[?？]/u.test(normalized) &&
+            !/^(?:我|本人).{0,6}(?:在|去|开始|正在|已经|要)?(?:上学|上高中|读高中|工作|玩)/u.test(
+              normalized.trim(),
+            ) &&
+            /猫|你.{0,12}(?:上学|高中|读书|一起|参加|毕业|开始|承诺)|nyarbot/iu.test(normalized) &&
+            /上学|上课|高中|入学|毕业|开始|正在|一直|以后|继续|约定|承诺|一起|参加|经历|体验|读书|说书|案例|更新|持续/iu.test(
+              normalized,
+            )
+          );
+        });
+        if (!establishing)
+          throw new KnowledgeValidationError(
+            "新经历需要真实用户明确建立猫自身的持续背景；普通观察、提问或猫的自述不足以入库",
+          );
+      }
+      if (
+        draft.supersedesUpdateId &&
+        !previous?.progress.some((item) => item.id === draft.supersedesUpdateId)
+      )
+        throw new KnowledgeValidationError("更正目标不属于此经历");
+      if (
+        previous &&
+        (draft.validity !== (previous.validity ?? "valid") || draft.updateType === "correction") &&
+        !evidence.some(
+          (ref) =>
+            ref.uid !== "bot" &&
+            /更正|不是|不对|有误|记错|争议|不确定/u.test(directSourceText(ref, db)),
+        )
+      )
+        throw new KnowledgeValidationError("更正或争议变更需要明确用户来源");
       if (!previous && draft.status !== "active")
         throw new KnowledgeValidationError("新事件必须从活跃开始");
       if (
@@ -375,17 +423,14 @@ export function rememberKnowledge(
           )
           .get(...(status ? [kind, status] : [kind])) as { n: number }
       ).n;
-    if (
-      draft.kind === "event" &&
-      draft.status === "active" &&
-      previous?.status !== "active" &&
-      count("event", "active") >= KNOWLEDGE_LIMITS.activeEvents
-    ) {
+    if (draft.kind === "event" && !previous && count("event") >= KNOWLEDGE_LIMITS.experiences) {
       logger.warn(
-        { reason: "active_event_capacity" },
+        { reason: "experience_storage_guard" },
         "knowledge capacity reached; active events preserved",
       );
-      throw new KnowledgeValidationError("活跃事件已满，请整理后再新增；没有结束任何旧事件");
+      throw new KnowledgeValidationError(
+        "经历存储保护已触发，请管理员维护；未淘汰任何旧经历，不得提高重要性重试",
+      );
     }
     if (draft.kind === "concept" && !previous && count("concept") >= KNOWLEDGE_LIMITS.concepts)
       throw new KnowledgeValidationError("概念表容量已满");
@@ -412,21 +457,24 @@ export function rememberKnowledge(
       !progress.some(
         (item) =>
           item.text === draft.progress &&
+          item.resultingState === draft.currentState &&
+          previous?.status === draft.status &&
+          (previous?.validity ?? "valid") === draft.validity &&
+          draft.updateType !== "correction" &&
           item.evidence.some((ref) => evidence.some((next) => next.eventId === ref.eventId)),
       )
     ) {
       progress.push({
+        id: randomBytes(12).toString("hex"),
+        type: previous ? draft.updateType : "established",
+        resultingState: draft.currentState,
+        supersedesUpdateId: draft.supersedesUpdateId,
         text: draft.progress,
         confidence: draft.confidence,
         evidence,
         recordedAt: now,
       });
     }
-    // Keep the first milestone and a bounded recent tail. Older evidence stays in runtime_events.
-    const boundedProgress =
-      progress.length > KNOWLEDGE_LIMITS.progressEntries
-        ? [progress[0]!, ...progress.slice(-(KNOWLEDGE_LIMITS.progressEntries - 1))]
-        : progress;
     const record: KnowledgeRecord = {
       id: previous?.id ?? randomBytes(6).toString("hex"),
       version: (previous?.version ?? 0) + 1,
@@ -438,7 +486,22 @@ export function rememberKnowledge(
       confidence: draft.confidence,
       status: draft.status,
       ...(draft.kind === "event"
-        ? { category: draft.category, subjectUid: draft.subjectUid }
+        ? {
+            category: draft.category,
+            subjectUid: draft.subjectUid,
+            retentionReason: draft.retentionReason,
+            currentState: draft.currentState,
+            continuityNotes: draft.continuityNotes,
+            validity: draft.validity,
+            pinned: previous?.pinned ?? false,
+            mergedIntoId: previous?.mergedIntoId ?? null,
+            lifecycle:
+              draft.status === "active"
+                ? "ongoing"
+                : draft.status === "cancelled"
+                  ? "cancelled"
+                  : "completed",
+          }
         : { scope: draft.scope }),
       participants:
         draft.kind === "event"
@@ -454,7 +517,7 @@ export function rememberKnowledge(
       endedAt: draft.status === "active" ? null : (previous?.endedAt ?? now),
       aliases: draft.kind === "concept" ? draft.aliases : [],
       resolution: draft.kind === "event" ? draft.resolution : null,
-      progress: boundedProgress,
+      progress,
       evidence: [...(previous?.evidence ?? []), ...evidence]
         .filter(
           (ref, i, all) =>
@@ -466,7 +529,8 @@ export function rememberKnowledge(
       updatedAt: now,
     };
     const document = JSON.stringify(record);
-    if (document.length > 24000) throw new KnowledgeValidationError("事件详情预算已满");
+    if (document.length > 24000)
+      throw new KnowledgeValidationError("经历详情需管理员整理；旧阶段未删除");
     const searchText = [
       record.title,
       record.background,
@@ -501,6 +565,7 @@ export function rememberKnowledge(
       now,
       document,
     );
+    syncStructuredKnowledge(db, record);
     db.prepare("DELETE FROM knowledge_revisions WHERE record_id = ? AND version <= ?").run(
       record.id,
       record.version - KNOWLEDGE_LIMITS.revisions,
@@ -510,7 +575,7 @@ export function rememberKnowledge(
   })();
 }
 
-export function activeEventDirectory(): string {
+export function activeEventDirectory(text = ""): string {
   pruneKnowledge();
   const rows = getDatabase()
     .prepare(
@@ -519,10 +584,27 @@ export function activeEventDirectory(): string {
     .all() as Row[];
   return rows
     .map(decode)
+    .filter((record) => (record.validity ?? "valid") === "valid" && !record.mergedIntoId)
+    .sort(
+      (a, b) =>
+        Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
+        memoryKeywords(text).reduce(
+          (n, w) =>
+            n +
+            Number(
+              [b.title, b.summary, b.currentState ?? "", ...b.keywords].join(" ").includes(w),
+            ) -
+            Number([a.title, a.summary, a.currentState ?? "", ...a.keywords].join(" ").includes(w)),
+          0,
+        ) ||
+        b.updatedAt - a.updatedAt ||
+        a.id.localeCompare(b.id),
+    )
+    .slice(0, KNOWLEDGE_LIMITS.directoryEntries)
     .map((record) => {
       const head = `${record.id} v${record.version} ${record.category === "roleplay" ? "剧情" : "现实"} 主体=${record.subjectUid}`;
       const tail = `词=${record.keywords.join("、").slice(0, 12)}`;
-      const body = `${record.title.slice(0, 16)}:${record.summary}`
+      const body = `${record.title.slice(0, 16)}:${record.currentState ?? record.summary}`
         .replace(/\s+/gu, " ")
         .slice(0, Math.max(0, 97 - head.length - tail.length));
       return `${head} ${body} ${tail}`;
@@ -559,6 +641,20 @@ export function knowledgeMaintenanceContext(text = ""): string {
   return JSON.stringify({
     events: rows
       .map(decode)
+      .filter((record) => (record.validity ?? "valid") === "valid" && !record.mergedIntoId)
+      .sort(
+        (a, b) =>
+          memoryKeywords(text).reduce(
+            (n, word) =>
+              n +
+              Number([b.title, b.summary, ...b.keywords].join(" ").includes(word)) -
+              Number([a.title, a.summary, ...a.keywords].join(" ").includes(word)),
+            0,
+          ) ||
+          b.updatedAt - a.updatedAt ||
+          a.id.localeCompare(b.id),
+      )
+      .slice(0, 16)
       .map(
         ({
           id,
@@ -618,6 +714,19 @@ export function knowledgeDetail(record: KnowledgeRecord): object {
   return result;
 }
 
+export function recallHit(record: KnowledgeRecord): object {
+  if (record.kind === "concept") return { type: "group_concept", ...knowledgeDetail(record) };
+  const experience = experienceFromRecord(record);
+  return {
+    ...knowledgeDetail(record),
+    type: "bot_experience",
+    domain: experience.domain,
+    lifecycle: experience.lifecycle,
+    validity: experience.validity,
+    evidenceQuotes: record.evidence.slice(0, 2).map((ref) => ref.quote),
+  };
+}
+
 export function exactConcepts(text: string): object[] {
   pruneKnowledge();
   const rows = getDatabase()
@@ -650,7 +759,7 @@ export async function searchKnowledge(
 ): Promise<object[]> {
   const db = getDatabase();
   pruneKnowledge(db);
-  const limit = Math.max(1, Math.min(3, Math.trunc(query.limit ?? 2)));
+  const limit = Math.max(1, Math.min(5, Math.trunc(query.limit ?? 3)));
   if (!Number.isFinite(limit)) return [];
   const load = () =>
     (
@@ -665,9 +774,10 @@ export async function searchKnowledge(
       .filter((row) => {
         const record = decode(row);
         return (
-          !query.participant ||
-          record.subjectUid === query.participant ||
-          record.participants.includes(query.participant)
+          !record.mergedIntoId &&
+          (!query.participant ||
+            record.subjectUid === query.participant ||
+            record.participants.includes(query.participant))
         );
       });
   const text = normalizePromptData(query.query ?? "", 200);
@@ -737,5 +847,5 @@ export async function searchKnowledge(
     .filter((row) => scores.has(row.id))
     .sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || a.id.localeCompare(b.id))
     .slice(0, limit)
-    .map((row) => knowledgeDetail(decode(row)));
+    .map((row) => recallHit(decode(row)));
 }
