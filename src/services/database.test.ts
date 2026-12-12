@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
+import { removeV8Extensions } from "../test-schema-fixture.js";
 
 Object.assign(process.env, {
   BOT_USERNAME: "test_bot",
@@ -74,6 +75,7 @@ test("v6 upgrades to v7 without clearing existing runtime state or backfilling k
     db.prepare(
       "INSERT INTO runtime_group VALUES ('group', 'old school story', 123, 1, 100, 100, ?)",
     ).run(JSON.stringify({ summary: "old school story", summaryCursorTs: 123 }));
+    removeV8Extensions(db);
     db.exec(
       "DROP TABLE knowledge_embeddings; DROP TABLE knowledge_revisions; DROP TABLE knowledge_records; DROP TABLE knowledge_state",
     );
@@ -81,7 +83,7 @@ test("v6 upgrades to v7 without clearing existing runtime state or backfilling k
     db.prepare("UPDATE schema_metadata SET value='6' WHERE key='schema_version'").run();
     databaseModule.closeDatabase();
     const reopened = databaseModule.initDatabase(databasePath);
-    assert.equal(reopened.pragma("user_version", { simple: true }), 7);
+    assert.equal(reopened.pragma("user_version", { simple: true }), 8);
     assert.equal(
       reopened.prepare("SELECT summary FROM runtime_group").pluck().get(),
       "old school story",
@@ -112,6 +114,7 @@ test("database adopts legacy metadata and rejects newer schemas", async () => {
          VALUES (?, ?, ?, ?, ?)`,
       )
       .run("2026-08-12", "2026-08-12", "existing diary", 123, "{}");
+    removeV8Extensions(legacy);
     legacy.exec("DROP TABLE diary_publications; DROP TABLE diary_notification_deliveries");
     legacy.prepare("UPDATE schema_metadata SET value = '1' WHERE key = 'schema_version'").run();
     legacy.pragma("user_version = 1");
@@ -165,6 +168,7 @@ test("v2 memory migration preserves unknown time and minimum importance, is repe
       .prepare("INSERT INTO user_memories (user_firestore_id, position, memory) VALUES (?, ?, ?)")
       .run("firestore-alice", 0, "旧事实");
     old.prepare("UPDATE schema_metadata SET value = '2' WHERE key = 'schema_version'").run();
+    removeV8Extensions(old);
     old.pragma("user_version = 2");
     databaseModule.closeDatabase();
     const migrated = databaseModule.initDatabase(databasePath);

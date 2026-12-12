@@ -54,6 +54,14 @@ The migration report covers only the import scope. It does not account for neste
 
 SQLite schema v5 tracks diary publication by destination. Historical channel and GitHub deliveries are marked unknown so the scheduler does not replay them. Existing group notification records are preserved. After verifying that a historical delivery is missing, an admin can retry that specific destination. Keep an encrypted pre-upgrade backup because older builds cannot open a v5 database.
 
+## 1.5.0: Memory v7 → v8
+
+This is not a Firestore import or an automatic promotion of every old event into a bot experience. Startup schema migration archives old events and revisions and removes them from retrieval. Explicit manifest-based redistribution is a separate operation; the CLI rehearses on a temporary snapshot by default.
+
+Stop bot/admin writes before production cutover, refresh private exports/backups and validate every version, source and document hash. Apply requires a new backup path. Imported user memories use historical recording times before compaction, current time for expiry, and unchanged user budgets; rejected redistribution rolls back. Historical settings remain review-only and archived observations do not publish diaries. See the [v8 procedure (Chinese)](memory-v8.zh-CN.md).
+
+Old v7 binaries cannot open v8. Do not downgrade only the image or overwrite post-upgrade business data with an old snapshot. Preserve new data and plan a compatible migration first. Website sessions/audits still require separate backups.
+
 ## Daily Encrypted Backups
 
 The bot takes an online SQLite snapshot daily at `DATABASE_BACKUP_SCHEDULE=03:30` in `APP_TIMEZONE`, compresses and encrypts it with `DATABASE_BACKUP_PASSPHRASE`, stores it under `DATABASE_BACKUP_PATH=data/backups`, and sends it as a Telegram document to `TG_ADMIN_UID`. Archives are named `nyarbot-<UTC timestamp>.sqlite.gz.enc`; the newest seven local archives are retained. Keep the passphrase separately from both local and Telegram copies.

@@ -128,7 +128,17 @@ The `generateAiTurn()` function exposes these tools to the model:
 
 If a web search already succeeded during prefetch before generation, that counts as the turn's required search; the model only needs to call `webSearch` again when the prefetched result is still insufficient.
 
-All memory/nickname tools validate the `uid` against `allowedUids` (the set of UIDs present in the recent conversation buffer) before writing to SQLite.
+User-memory/nickname tools validate the `uid` against `allowedUids` (the set of UIDs present in the recent conversation buffer) before writing to SQLite. Experiences and settings have separate source, ownership and authorization checks.
+
+### 1.5.0 Memory and Link Boundaries
+
+- Personal facts stay in the corresponding user's memory; bot experiences require bot-owned continuity, not ordinary interactions.
+- `recallMemory target=bot/user/concept/mixed` separates retrieval domains. Bot-history questions prioritize bot experiences, including completed records absent from the current hint; user queries retain UID checks.
+- Default-expression/persona changes use authorized `saveBotRule` patches with optional slots and supplement/override operations. Existing slots require explicit replacement. Experiences do not authorize settings.
+- `/reset` clears working context, preserves durable stores and invalidates pending writes. Compatible `searchEvents/searchConcepts` names do not authorize generic user-event storage.
+- Failed Twitter extraction still allows replies based on supplied text, quotes and actually visible images; missing tweet content must not be invented. Quotes are not new direct statements or write authorization.
+
+See the [v8 guide (Chinese)](memory-v8.zh-CN.md).
 
 ### Tool Call Flow
 

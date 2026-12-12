@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import config from "../configs/env.js";
 import { SCHEMA_VERSION } from "./schema-version.js";
+import { migrateExperienceSchema } from "./experience-schema.js";
 
 export type SqliteDatabase = InstanceType<typeof Database>;
 
@@ -373,6 +374,7 @@ function migrate(db: SqliteDatabase): void {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value;
       `);
     }
+    if (currentVersion < 8) migrateExperienceSchema(db);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   })();
 }

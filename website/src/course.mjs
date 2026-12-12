@@ -23,7 +23,7 @@ export const course = [
   },
   {
     label: "主课：记忆与检索",
-    description: "先保存、修正和删除事实，再控制输入预算，理解向量与完整检索问答链路。",
+    description: "先辨别归属、用途与保留政策，再保存修正事实、控制输入预算并完成检索问答。",
     items: ["memory-lifecycle", "context-management", "embeddings", "retrieval"],
   },
   {
@@ -62,7 +62,7 @@ export const cases = [
   },
   {
     label: "工程参照：记忆、授权与外部能力",
-    description: "对照用户记忆、群内共享知识、审批、外部连接和隔离执行的真实取舍。",
+    description: "分清自身经历、用户事实、概念与授权设定，再看外部连接和隔离执行的取舍。",
     items: ["memory-rag", "event-concept-memory", "long-term-rules", "mcp", "codeact"],
   },
   {

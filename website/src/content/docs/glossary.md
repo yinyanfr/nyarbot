@@ -43,6 +43,8 @@ description: 按中英文速查 AI 工程术语，配合主课解释与可选工
 ## 资料从哪里来
 
 - **Memory Lifecycle · 记忆生命周期**：定义事实的来源、归属、修订、删除和访问范围；不等于只创建一张表。见[记忆生命周期](../memory-lifecycle/)。
+- **Autobiographical Experience · 自身经历**：助手需要跨上下文接续的背景与发展，不是普通观察或他人的近况；完成不等于失效，持久保留不等于每轮全量输入。见[自身经历](../event-concept-memory/)。
+- **Setting Patch · 授权设定补丁**：经合法来源与审批，对对应槽位做 supplement 或 override；不从经历推导授权。见[设定与规则](../long-term-rules/)。
 - **Top-K / Similarity Threshold · 候选数量、相似度阈值**：一个限制返回数量，一个过滤低分候选；都不能保证事实正确。见[检索问答](../retrieval/)。
 - **Vector Index / Vector Database · 向量索引、向量数据库**：前者帮助查找近邻，后者围绕存储、查询和运维提供服务；小型 RAG 可以不额外部署向量库。见[Embedding](../embeddings/)与[检索问答](../retrieval/)。
 

@@ -99,6 +99,14 @@ export function verifyDatabase(databasePath: string, requiredTables: string[] = 
         "knowledge_revisions",
         "knowledge_embeddings",
       );
+    if (schemaVersion >= 8)
+      versionTables.push(
+        "bot_experiences",
+        "bot_experience_updates",
+        "bot_experience_evidence",
+        "group_concepts",
+        "knowledge_legacy_archive",
+      );
     for (const table of [...versionTables, ...requiredTables]) {
       if (!tables.includes(table))
         throw new Error(`Required table is missing from restored schema: ${table}`);

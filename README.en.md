@@ -166,15 +166,21 @@ See [Commands & Interactions Docs](docs/commands-and-interactions.md).
 | Media        | Send images / stickers / media; content may be inspected on demand |
 | Diary note   | Prefer `writeDiary` observations; fall back to persisted events    |
 
-## Ongoing Events and Concepts
+## Bot Experiences, Concepts and Authorized Settings
 
-SQLite v7 adds structured events and scoped concept definitions, separate from user memories, diary records, and approved behavior rules. Active events supply a short context directory; `searchEvents` and `searchConcepts` retrieve details on demand. `rememberKnowledge` and background compaction can propose evidence-backed updates. Silence does not end events, and ordinary story progress does not authorize permanent persona changes.
+For an existing v7 database, read the [v8 migration guide (Chinese)](docs/memory-v8.zh-CN.md) before running the new bot or the generic Docker quick start. Startup upgrades the schema; fresh empty installations have no legacy events to redistribute.
 
-The stores reuse the embedding service with isolated structured-knowledge indexes and keyword fallback; raw chats, diaries, and runtime summaries are not indexed. `/reset` preserves both stores but invalidates pending writes. Migration starts a new source boundary rather than reconstructing old storylines.
+The 1.5.0 candidate uses SQLite v8: bot-owned autobiographical experiences, append-only milestones and source snapshots, scoped concepts, user memories, diary observations and approved setting patches have separate purposes. Experiences preserve continuity beyond compaction; ordinary interactions and user near-term facts do not become bot history. Shared stories never establish real-world facts.
+
+Accepted experiences and milestones are not evicted by completion, silence, the old 20-active limit or 180 days. The current-state hint (up to 8 entries / 1200 characters) is an input budget, not a retention policy. Write guards reject new data rather than silently deleting history. User-memory budgets remain unchanged.
+
+`recallMemory` supports `bot / user / concept / mixed`; bot-history questions prioritize bot experiences, including completed ones absent from the hint. User access remains scoped. Compatible `searchEvents` / `searchConcepts` tools and structured-knowledge indexes remain; raw chats, diaries and runtime summaries are not indexed. `/reset` preserves durable stores and invalidates pending writes.
+
+Approved `bot_rules` patches can supplement or override corresponding default settings using explicit slots and replacement IDs, never safety or permission constraints. Historical setting requests are archived for review, not automatically approved.
 
 Full proactive turns now load persisted context like passive turns, without treating old background as a new reply candidate. Compaction preserves unresolved items and definitions, and rechecks retirement evidence at commit time.
 
-Local regression tests have passed; real-model replay requires separate acceptance. Before upgrading, verify an encrypted backup and restore procedure: a v6 binary cannot open v7, so rollback requires stopping writes, preserving v7/WAL, and restoring a verified v6 backup, not just switching images. See the [design and operations guide (Chinese)](docs/event-concept-memory.zh-CN.md) and [course chapter (Chinese)](https://yinyanfr.github.io/nyarbot/event-concept-memory/).
+Before upgrading, stop bot/admin writes, refresh private exports and backups, then rehearse and apply an explicit hash/version-checked redistribution manifest. Schema migration archives old events; redistribution is separate. A v7 binary cannot open v8. Preserve post-upgrade data before any rollback; do not blindly restore an old snapshot. Local tests and snapshot rehearsal are not production migration or real-model acceptance. See the [v8 guide (Chinese)](docs/memory-v8.zh-CN.md) and [course chapter (Chinese)](https://yinyanfr.github.io/nyarbot/event-concept-memory/).
 
 ## Configuration
 
@@ -248,9 +254,9 @@ Husky + lint-staged automatically run Prettier and ESLint on staged `.ts` files.
 
 ## Release Notes
 
-- Release version: [`1.4.0`](CHANGELOG.md): mobile-first simple cards with shared pagination, clearer user/memory and knowledge viewers, explicit voice-request fixes, separate cooldowns, and long-term rule confirmation bound to real Telegram reply chains. SQLite stays at v7. See the [release/rollback runbook (Chinese)](docs/release-1.4.0.zh-CN.md). Final CI, image scans, deployment and real-login/voice acceptance are recorded in the Release/PR.
-- Highlights: SQLite v7 events/concepts and approved long-term rules; on-demand Telegram attachments in offline CodeAct, limited to 20 MiB per file, three files and 40 MiB per turn. PDF/Office/EPUB libraries, archive tools and FFmpeg are preinstalled; no eager attachment parsing, OCR or speech transcription.
-- From 1.2.2, rebuild only the bot and add the website; preserve the Engine, broker, offline worker and shared services. Earlier CodeAct upgrades still require matching components. [Administration course (Chinese)](https://yinyanfr.github.io/nyarbot/admin-web/)
+- Next version: [`1.5.0 (unreleased)`](CHANGELOG.md): SQLite v8 experiences, authorized setting patches, explicit legacy redistribution and Twitter-failure fallback using supplied text and actually visible images without inventing unread content. See the [release/rollback runbook (Chinese)](docs/release-1.5.0.zh-CN.md).
+- The latest published version and release badge remain 1.4.0. Final CI, scans, production migration and real-model acceptance are recorded separately in the PR/Release.
+- Rebuild bot/admin after stopping writes and migrating v7 → v8; preserve Engine, broker, offline worker and shared services. CodeAct remains offline with unchanged attachment limits. [Administration course (Chinese)](https://yinyanfr.github.io/nyarbot/admin-web/)
 
 ## Disclaimer
 

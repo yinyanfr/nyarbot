@@ -221,6 +221,30 @@ test("knowledge lessons distinguish data lifecycle, input budgets and actual mod
   }
 });
 
+test("v8 case studies cover separate experience storage, recall, settings and migration boundaries", async () => {
+  for (const [slug, required] of [
+    [
+      "event-concept-memory",
+      [
+        "bot_experiences",
+        "bot_experience_updates",
+        "bot_experience_evidence",
+        "lifecycle",
+        "validity",
+        "target=bot",
+        "setting_review",
+        "knowledge_records",
+      ],
+    ],
+    ["long-term-rules", ["setting_key", "override", "supplement", "supersedesId"]],
+    ["admin-web", ["knowledge_records", "knowledge_legacy_archive", "只读"]],
+    ["web-evidence", ["推文", "实际可见", "不臆测"]],
+  ]) {
+    const source = await readFile(new URL(`src/content/docs/${slug}.md`, root), "utf8");
+    for (const text of required) assert.ok(source.includes(text), `${slug} 缺少边界：${text}`);
+  }
+});
+
 test("architecture lessons explain choices without claiming mock delegation or training as model validation", async () => {
   for (const [slug, required] of [
     ["model-selection", ["learn:costs", "缓存", "量化", "推理预算", "0.0068"]],

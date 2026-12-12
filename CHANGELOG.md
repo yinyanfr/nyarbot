@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+## [1.5.0] — Unreleased
+
+### Added
+
+- SQLite v8 autobiographical experiences with bot-only ownership, continuity reasons, separate lifecycle/validity, append-only milestones and per-stage evidence snapshots. Completed experiences remain historical memory; routine observations and user near-term facts are not bot experiences.
+- Authorized setting slots with `override` / `supplement` operations in `bot_rules`. Conflicting active slots require explicit replacement; historical setting requests never become approved rules through migration.
+- Unified `recallMemory` targets (`bot`, `user`, `concept`, `mixed`), with bot-history priority even when the current-state hint is empty, while retaining user-scope checks and compatible knowledge tools.
+- Hash/version/source-checked v7 redistribution tooling: private-snapshot rehearsal by default, explicit apply with a new backup, transactional classification, merge provenance and an immutable legacy audit archive.
+
+### Changed
+
+- Separate persistent retention from the current-state hint (up to 8 entries / 1200 characters). Accepted experiences and milestones no longer use the old 20-active / 180-day eviction policy; storage guards reject writes instead of silently deleting history.
+- Maintain structured experience/concept tables and the existing search/admin projection in the same transaction. Expose structured records, milestones, sources and legacy archives as read-only database views; business edits keep using validated knowledge operations.
+- Rewrite the course's experience case study and update memory lifecycle, context, RAG, setting authorization, administration and web-evidence lessons. Keep existing URLs, the standalone beginner examples and the archived v1 course.
+
+### Fixed
+
+- Continue normal replies after Twitter extraction fails, using only the supplied message, quoted text and actually visible images; do not invent unread tweet content.
+- Synchronize newly supplied start times into structured experience records.
+- Set imported user-memory recording times before budget compaction while evaluating expiry against the current time; preserve existing duplicate timestamps and roll back rejected migrations without deleting newer memories.
+
+### Upgrade and release gates
+
+- **Database migration required: v7 → v8.** Startup schema migration archives old events; explicit redistribution is a separate step. Stop bot/admin writes, refresh private exports and backups, and validate the manifest before applying. Old v7 binaries cannot open v8; an image-only downgrade is not a rollback.
+- User-memory budgets, diary publication semantics and offline CodeAct boundaries are unchanged. Rebuild bot/admin only; preserve shared services. See the [v8 migration guide](docs/memory-v8.zh-CN.md) and [1.5.0 release runbook](docs/release-1.5.0.zh-CN.md).
+- This entry describes the unreleased candidate, not a completed production migration. Record final CI, security scans, real-model acceptance and deployment evidence in the PR/Release.
+
 ## [1.4.0] — 2026-12-12
 
 ### Added

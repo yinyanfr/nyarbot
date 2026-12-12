@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { removeV8Extensions } from "../test-schema-fixture.js";
 import { afterEach, beforeEach, test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -128,6 +129,7 @@ test("rules survive restart and v5 migration preserves existing data", async () 
   try {
     const path = join(directory, "test.sqlite");
     const db = initDatabase(path);
+    removeV8Extensions(db);
     db.exec("DROP TABLE bot_rules; PRAGMA user_version = 5");
     closeDatabase();
     initDatabase(path);
@@ -140,4 +142,46 @@ test("rules survive restart and v5 migration preserves existing data", async () 
     closeDatabase();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("setting slots require explicit replacement and do not bypass persona authorization", () => {
+  const first = proposeBotRule(admin(), {
+    ...draft,
+    category: "persona",
+    key: "persona.self_reference",
+    operation: "override",
+  });
+  assert.equal(first.operation, "override");
+  assert.throws(
+    () =>
+      proposeBotRule(admin(), {
+        ...draft,
+        content: "以后自称小猫",
+        category: "persona",
+        key: "persona.self_reference",
+        operation: "override",
+      }),
+    /槽位/,
+  );
+  const next = proposeBotRule(admin(), {
+    ...draft,
+    content: "以后自称小猫",
+    category: "persona",
+    key: "persona.self_reference",
+    operation: "override",
+    supersedesId: first.id,
+  });
+  assert.equal(next.version, 2);
+  assert.equal(listBotRules().length, 1);
+  assert.match(buildBotRulesContext(), /override/);
+  assert.throws(
+    () =>
+      proposeBotRule(admin(), {
+        ...draft,
+        category: "general",
+        key: "persona.self_reference",
+        operation: "override",
+      }),
+    /persona/,
+  );
 });

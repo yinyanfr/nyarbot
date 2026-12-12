@@ -54,6 +54,14 @@ npm run migrate -- \
 
 SQLite schema v5 为日记发布保存各目的地状态。升级时，历史日记的频道与 GitHub 发布标记为未知，不会自动重发；已有的群通知记录保持不变。管理员核对确实缺失后，可定向补发。升级前保留加密备份，旧版本不能直接打开 v5 数据库。
 
+## 1.5.0：记忆 v7 → v8
+
+这不是 Firestore 导入，也不是把所有旧 event 改名为经历。新代码启动会先在 schema 事务中归档旧事件与修订并退出旧检索；随后使用显式清单重分类，默认在临时副本预演。生产必须先停 bot/admin 写入，更新备份、导出和清单校验，再执行带新备份路径的 `--apply`。
+
+完整流程、去向与回滚见[记忆 v8](memory-v8.zh-CN.md)。源材料、清单和快照含群聊，保存在私有目录，不提交 Git。用户记忆导入在预算压缩前设置原始记录时间，但用当前时间判断过期；预算拒绝会回滚此次重分配。历史设定只归档待审核，观察归档不补发日记。
+
+v7 程序不能打开 v8，不能仅回滚镜像。旧快照恢复只适合已确认没有后续写入的切换失败回退；有新增数据必须先保全并设计兼容迁移。网站会话、审计库仍独立备份。
+
 ## 每日加密备份
 
 Bot 默认每天在 `APP_TIMEZONE` 的 `DATABASE_BACKUP_SCHEDULE=03:30` 创建在线 SQLite 快照，使用 `DATABASE_BACKUP_PASSPHRASE` 压缩加密，保存到 `DATABASE_BACKUP_PATH=data/backups`，并作为 Telegram 文件发送给 `TG_ADMIN_UID`。归档名为 `nyarbot-<UTC timestamp>.sqlite.gz.enc`，本地保留最新七份。口令必须与本地和 Telegram 归档分开保管。

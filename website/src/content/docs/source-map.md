@@ -55,25 +55,29 @@ node --import=./dist/test-setup.js --test \
 
 用表中的片段和文件替换上面命令中 `--test-name-pattern` 的值和最后的路径。去掉名称筛选，就会运行同一文件里的所有测试。
 
-| 想验证什么                             | 测试名称片段                                                    | 编译后文件                                |
-| -------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
-| 已判为重复的消息是否进入 runtime？     | `deduplicates before user/runtime work`                         | `dist/handlers/index.test.js`             |
-| 已有回合时，新触发如何等待？           | `marks dirty`                                                   | `dist/libs/group-runtime.test.js`         |
-| 先查再答：模型下一步能看到工具结果吗？ | `real SDK loop feeds recall results`                            | `dist/libs/ai.test.js`                    |
-| 同一步的抢答会被保留吗？               | `requires a later step before sending`                          | `dist/libs/ai.test.js`                    |
-| 资料里的标签怎么处理？                 | `session context filters injection`                             | `dist/libs/system-prompt.test.js`         |
-| 语义与字面召回能一起工作吗？           | `hybrid finds paraphrases`                                      | `dist/services/memory-embeddings.test.js` |
-| 无字幕时能得到什么？                   | `falls back from transcript to metadata`                        | `dist/libs/video.test.js`                 |
-| 哪些模型错误可回退？                   | `fallback uses Gemini only`                                     | `dist/libs/ai.test.js`                    |
-| GitHub 恢复后会重发频道和导读吗？      | `manual retry resumes a saved diary after GitHub fails`         | `dist/libs/diary.test.js`                 |
-| 群导读是否使用真实频道链接？           | `new diary notifications link to the persisted channel message` | `dist/libs/diary.test.js`                 |
-| 事件能否被无效结束证据关闭？           | `negated completion cannot close`                               | `dist/services/knowledge.test.js`         |
+| 想验证什么                             | 测试名称片段                                                    | 编译后文件                                  |
+| -------------------------------------- | --------------------------------------------------------------- | ------------------------------------------- |
+| 已判为重复的消息是否进入 runtime？     | `deduplicates before user/runtime work`                         | `dist/handlers/index.test.js`               |
+| 已有回合时，新触发如何等待？           | `marks dirty`                                                   | `dist/libs/group-runtime.test.js`           |
+| 先查再答：模型下一步能看到工具结果吗？ | `real SDK loop feeds recall results`                            | `dist/libs/ai.test.js`                      |
+| 同一步的抢答会被保留吗？               | `requires a later step before sending`                          | `dist/libs/ai.test.js`                      |
+| 资料里的标签怎么处理？                 | `session context filters injection`                             | `dist/libs/system-prompt.test.js`           |
+| 语义与字面召回能一起工作吗？           | `hybrid finds paraphrases`                                      | `dist/services/memory-embeddings.test.js`   |
+| 无字幕时能得到什么？                   | `falls back from transcript to metadata`                        | `dist/libs/video.test.js`                   |
+| 哪些模型错误可回退？                   | `fallback uses Gemini only`                                     | `dist/libs/ai.test.js`                      |
+| GitHub 恢复后会重发频道和导读吗？      | `manual retry resumes a saved diary after GitHub fails`         | `dist/libs/diary.test.js`                   |
+| 群导读是否使用真实频道链接？           | `new diary notifications link to the persisted channel message` | `dist/libs/diary.test.js`                   |
+| 事件能否被无效结束证据关闭？           | `negated completion cannot close`                               | `dist/services/knowledge.test.js`           |
+| 超过旧容量后，经历和阶段会消失吗？     | `more than twenty experiences survive`                          | `dist/services/knowledge.test.js`           |
+| 后补开始时间是否同步结构化表？         | `a newly supplied start time stays synchronized`                | `dist/services/knowledge.test.js`           |
+| 迁移是否在压缩前使用历史时间？         | `user memory migration preserves the original recording time`   | `dist/services/knowledge-migration.test.js` |
+| 设定槽位能否静默覆盖？                 | `setting slots require explicit replacement`                    | `dist/services/bot-rules.test.js`           |
 
 课程测试用替代实现和隔离数据验证程序路径。「测试通过」表示程序满足写下的断言，不表示连过真实聊天群，也不表示某个在线模型会产生完全相同的文字。通常先看测试断言，再沿它调用的函数去看实现，比一开始通读整个文件更容易。
 
 ## 专题练习与环境边界
 
-- **事件和规则**：从 `src/services/knowledge.test.ts`、`src/services/bot-rules.test.ts` 和 `src/handlers/bot-rules.test.ts` 开始。来源校验、修订和 reset 代次属于程序断言，不证明模型永远能正确提取。
+- **经历、迁移和规则**：从 `src/services/knowledge.test.ts`、`knowledge-migration.test.ts`、`bot-rules.test.ts` 和 `src/handlers/bot-rules.test.ts` 开始。结构化表与投影同步在 `src/services/experience-storage.ts`；v8 schema 在 `experience-schema.ts`，迁移入口在 `src/scripts/migrate-knowledge.ts`。来源校验、修订和 reset 代次属于程序断言，不证明模型永远能正确提取。迁移练习只用合成材料，不加载群聊导出。
 - **附件和 CodeAct**：普通测试见 `src/libs/telegram-files.test.ts`、`src/libs/codeact.test.ts`、`src/services/codeact-broker.test.ts`。Python 辅助工具测试需要镜像中声明的依赖；真实隔离测试另需 Linux、Docker、runsc 和显式开关，默认跳过不等于验收通过。OOM／PID 压力练习只能在专用环境运行。
 - **语音**：普通测试模拟 Engine，不发 Telegram、不下载模型。真实合成、翻译和播放需另外验收。
 - **管理网站**：根项目编译后运行 `node --import=./dist/test-setup.js --test 'dist/admin/*.test.js'`；在 `admin-web/` 安装依赖后运行 `npm test`。浏览器测试还需 Chromium，步骤见[管理网站](../admin-web/#沿源码验证)，不使用真实 Widget 登录或生产数据库。

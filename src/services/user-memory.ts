@@ -120,8 +120,21 @@ export async function saveUserMemory(
   sourceRefs: string[] = [],
   currentTime = Date.now(),
 ): Promise<UserMemory> {
+  return saveUserMemorySync(uid, draft, sourceRefs, currentTime);
+}
+
+/** Synchronous core allows an administrator migration to remain one atomic transaction. */
+export function saveUserMemorySync(
+  uid: string,
+  draft: UserMemoryDraft,
+  sourceRefs: string[] = [],
+  currentTime = Date.now(),
+  recordedAt = currentTime,
+): UserMemory {
   const input = sanitizeUserMemory(draft);
   if (!input) throw new Error("Invalid or unsafe memory");
+  if (!Number.isSafeInteger(recordedAt) || recordedAt < 0 || recordedAt > currentTime)
+    throw new Error("Invalid memory recording time");
   if (input.occurredAt !== undefined && input.occurredAt > currentTime)
     throw new Error("Memory occurrence is in the future");
   if (input.expiresAt !== undefined && input.expiresAt <= currentTime)
@@ -161,7 +174,7 @@ export async function saveUserMemory(
       input.content,
       input.kind,
       input.occurredAt ?? null,
-      currentTime,
+      recordedAt,
       input.importance,
       input.confidence,
       input.exactQuote ?? null,
