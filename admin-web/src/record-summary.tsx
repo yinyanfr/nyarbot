@@ -38,10 +38,13 @@ export function RecordSummary({
   const doc = documentOf(row);
   const value = { ...row, ...doc };
   const title =
-    table === "users" ? value.nickname : (value.title ?? value.date ?? value.local_date);
+    table === "users"
+      ? value.nickname
+      : (value.title ?? value.name ?? value.date ?? value.local_date);
   let content = [
     "content",
     "summary",
+    "definition",
     "event",
     "text",
     "generated_diary",
@@ -67,8 +70,26 @@ export function RecordSummary({
   const metadata = (summaryFields[table] ?? [])
     .filter((key) => present(value[key]))
     .map((key) => [key, value[key]] as const);
+  for (const key of [
+    "currentState",
+    "current_state",
+    "scope",
+    "retentionReason",
+    "retention_reason",
+    "setting_key",
+    "operation",
+    "destination",
+  ]) {
+    if (present(value[key]) && !metadata.some(([field]) => field === key))
+      metadata.push([key, value[key]]);
+  }
   const uid =
-    value.subject_uid ?? value.subjectUid ?? value.uid ?? value.user_id ?? value.source_uid;
+    value.subject_uid ??
+    value.subjectUid ??
+    value.uid ??
+    value.user_id ??
+    value.source_uid ??
+    value.owner;
   const people = [
     ...new Set([
       ...(present(uid) ? [String(uid)] : []),
@@ -77,9 +98,8 @@ export function RecordSummary({
   ];
   const start = value.startedAt ?? value.occurred_at ?? value.recorded_at;
   const end = value.endedAt ?? value.ended_at ?? value.expires_at;
-  const valid =
-    table === "user_memory_records" ||
-    (["knowledge_records", "knowledge_revisions"].includes(table) && value.kind === "event");
+  const experience = value.kind === "event" || table === "bot_experiences";
+  const valid = table === "user_memory_records";
   const recorded =
     value.updatedAt ??
     value.updated_at ??
@@ -98,6 +118,8 @@ export function RecordSummary({
           {present(title) && <Typography.Text strong>{text(title)}</Typography.Text>}
           {present(value.kind) && <Tag>{human(value.kind)}</Tag>}
           {present(value.status) && <Tag>{human(value.status)}</Tag>}
+          {present(value.lifecycle) && <Tag>{human(value.lifecycle)}</Tag>}
+          {present(value.validity) && <Tag>{human(value.validity)}</Tag>}
         </Space>
         <Space>{actions}</Space>
       </div>
@@ -122,7 +144,8 @@ export function RecordSummary({
       <div className={styles.simpleMeta}>
         {metadata.map(([key, entry]) => (
           <div key={key}>
-            {summaryLabels[key] ?? labels[key] ?? key}：{text(entry)}
+            {summaryLabels[key] ?? labels[key] ?? key}：
+            {["operation", "destination"].includes(key) ? human(entry) : text(entry)}
           </div>
         ))}
         {people.length > 0 && (
@@ -136,7 +159,13 @@ export function RecordSummary({
         {!people.length && present(value.subject_name ?? value.display_name ?? value.name) && (
           <div>用户：{text(value.subject_name ?? value.display_name ?? value.name)}</div>
         )}
-        {valid ? (
+        {experience ? (
+          <div>
+            经历时间：{time(value.startedAt ?? value.started_at)} →{" "}
+            {present(end) ? time(end) : "结束时间未记录"}
+            {value.lifecycle === "completed" && "（已完成，仍保留历史）"}
+          </div>
+        ) : valid ? (
           <div>
             有效时间：{time(start)} →{" "}
             {present(end)

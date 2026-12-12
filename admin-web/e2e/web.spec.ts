@@ -17,6 +17,11 @@ async function businessFixture(page: Page) {
     title: "项目上线",
     summary: "管理页面上线",
     status: "active",
+    category: "roleplay",
+    lifecycle: "completed",
+    validity: "valid",
+    currentState: "部署完成，保留这段经历",
+    retentionReason: "后续讨论管理后台时需要接续已经完成的部署经历",
     startedAt: 1764547200000,
     participants: ["101"],
     keywords: ["管理后台"],
@@ -39,6 +44,12 @@ async function businessFixture(page: Page) {
       })),
       { id: "other", subject_uid: "1010", content: "另一位用户的记忆", status: "active" },
     ],
+    // Schema discovery returns these v8 internal tables before the projection.
+    bot_experience_evidence: [
+      { id: "ev1", experience_id: "k1", quote: "经历来源原话", actor_uid: "101" },
+    ],
+    bot_experiences: [{ id: "k1", title: "结构化经历标题", lifecycle: "ongoing" }],
+    group_concepts: [{ id: "c1", name: "结构化概念", definition: "概念定义" }],
     knowledge_records: [
       {
         id: "k1",
@@ -57,6 +68,7 @@ async function businessFixture(page: Page) {
           kind: "concept",
           title: "测试概念",
           scope: "测试语境",
+          summary: "只适用于测试的概念定义",
           status: "retracted",
         }),
       },
@@ -78,7 +90,28 @@ async function businessFixture(page: Page) {
     diary_observations: [
       { event: "观察到大家上线", subject_uid: "101", recorded_at: "2026-12-12T00:00:00Z" },
     ],
-    bot_rules: [{ id: "rule1", content: "不要催大家睡觉", status: "active", created_at: 1 }],
+    bot_rules: [
+      {
+        id: "rule1",
+        content: "不要催大家睡觉",
+        status: "active",
+        setting_key: "sleep.reminder",
+        operation: "supplement",
+        created_at: 1797033600000,
+      },
+    ],
+    knowledge_legacy_archive: [
+      {
+        id: "legacy1",
+        version: 1,
+        document_json: JSON.stringify(document),
+        revisions_json: JSON.stringify([{ ...document, version: 1 }]),
+        destination: "setting_review",
+        target_id: null,
+        reason: "历史要求需要重新审核，不能自动生效",
+        migrated_at: 1,
+      },
+    ],
     runtime_events: [{ id: "e1", text: "运行事件正文", uid: "101", ts: 1 }],
   };
   const columnsOf = (table: string) =>
@@ -95,7 +128,14 @@ async function businessFixture(page: Page) {
         json: Object.entries(rows).map(([name, data]) => ({
           name,
           count: data.length,
-          writable: !["knowledge_revisions", "knowledge_embeddings"].includes(name),
+          writable: [
+            "users",
+            "user_memory_records",
+            "knowledge_records",
+            "bot_rules",
+            "diary",
+            "diary_observations",
+          ].includes(name),
           columns: columnsOf(name),
           foreignKeys:
             name === "user_memory_records"
@@ -114,6 +154,13 @@ async function businessFixture(page: Page) {
     })) {
       const value = url.searchParams.get(param);
       if (value) data = data.filter((row) => row[field] === value);
+    }
+    for (const field of ["lifecycle", "validity", "destination"]) {
+      const value = url.searchParams.get(field);
+      if (value)
+        data = data.filter(
+          (row) => (row[field] ?? JSON.parse(String(row.document_json ?? "{}"))[field]) === value,
+        );
     }
     const search = url.searchParams.get("search");
     if (search) {
@@ -145,7 +192,14 @@ async function businessFixture(page: Page) {
         })),
         total: data.length,
         columns: columnsOf(table),
-        writable: true,
+        writable: [
+          "users",
+          "user_memory_records",
+          "knowledge_records",
+          "bot_rules",
+          "diary",
+          "diary_observations",
+        ].includes(table),
       },
     });
   });
@@ -458,6 +512,88 @@ test("knowledge combines records with readable details, revisions and index stat
   await expect(detail.getByText("document_json", { exact: true })).toHaveCount(0);
   expect(requests.some((url) => url.searchParams.get("recordId") === "k1")).toBe(true);
 });
+
+test("knowledge business view never selects v8 internal tables", async ({ page }) => {
+  const requests = await businessFixture(page);
+  for (const path of ["/knowledge", "/knowledge?table=bot_experience_evidence"]) {
+    await page.goto(path);
+    await expect(page.getByText("项目上线", { exact: true })).toBeVisible();
+    await expect(page.getByText("管理页面上线", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "编辑记录" }).first()).toBeVisible();
+    await expect(page.getByText("经历来源原话", { exact: true })).toHaveCount(0);
+    await page.getByText("简单显示", { exact: true }).click();
+    await expect(page.getByText("项目上线", { exact: true })).toBeVisible();
+    await page.getByText("正常显示", { exact: true }).click();
+  }
+  expect(
+    requests
+      .filter((url) => url.pathname.endsWith("/browse"))
+      .every((url) => ["users", "knowledge_records"].includes(url.searchParams.get("table") ?? "")),
+  ).toBe(true);
+  await page.goto("/database?table=bot_experience_evidence");
+  await expect(page.getByText("经历来源原话", { exact: true })).toBeVisible();
+});
+
+for (const mobile of [false, true]) {
+  test(`v8 categories separate experiences, concepts, settings and archives on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: mobile ? 390 : 1280, height: 900 });
+    const requests = await businessFixture(page);
+    await page.goto("/experiences?table=bot_experience_evidence&kind=concept");
+    const collection = mobile
+      ? page.getByRole("list", { name: "简单数据列表" })
+      : page.getByRole("table");
+    await expect(collection).toContainText("部署完成，保留这段经历");
+    await expect(collection).toContainText("已完成（保留历史）");
+    await expect(collection).toContainText("有效");
+    await expect(collection).not.toContainText("已失效");
+    expect(requests.at(-1)?.searchParams.get("kind")).toBe("event");
+    await page.getByRole("combobox", { name: "经历生命周期" }).click();
+    await page
+      .locator(".ant-select-item-option")
+      .filter({ hasText: /^进行中$/u })
+      .click();
+    await expect(collection).not.toContainText("项目上线");
+    expect(requests.at(-1)?.searchParams.get("lifecycle")).toBe("ongoing");
+    await page.goto("/experiences");
+    await page.getByRole("button", { name: "查看详情" }).first().click();
+    const details = page.getByRole("dialog");
+    await expect(details.getByRole("link", { name: "关键阶段" })).toHaveAttribute(
+      "href",
+      /bot_experience_updates/,
+    );
+    await expect(details.getByRole("link", { name: "来源快照" })).toHaveAttribute(
+      "href",
+      /bot_experience_evidence/,
+    );
+    await page.goto("/concepts?kind=event");
+    await expect(collection).toContainText("测试概念");
+    await expect(collection).toContainText("测试语境");
+    await expect(collection).not.toContainText("项目上线");
+    expect(requests.at(-1)?.searchParams.get("kind")).toBe("concept");
+    await page.goto("/rules");
+    await expect(collection).toContainText("sleep.reminder");
+    await expect(collection).toContainText("补充");
+    await expect(collection).toContainText("2026");
+    if (!mobile) {
+      await page.getByRole("columnheader", { name: "创建时间", exact: true }).click();
+      await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("created_at");
+    }
+    await page.goto("/archives?destination=setting_review");
+    await expect(collection).toContainText("设定待审核（未生效）");
+    await expect(page.getByRole("button", { name: "编辑记录" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "新增", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "查看详情" }).first().click();
+    await expect(page.getByRole("dialog")).toContainText("迁移前原文");
+    await expect(page.getByRole("button", { name: "批准规则" })).toHaveCount(0);
+    await page.goto("/database?table=bot_experience_evidence");
+    await page.getByRole("combobox", { name: "数据表" }).fill("经历");
+    await expect(page.getByText("自身经历与群内概念（结构化只读）", { exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "数据表" }).fill("投影");
+    await expect(page.getByText("检索与修订（投影非独立记忆）", { exact: true })).toBeVisible();
+  });
+}
 
 test("task dates reset between dialogs and submission uses the visible date", async ({ page }) => {
   await page.route("**/api/me", (route) =>

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Alert, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { api, stamp } from "./api";
 import { DataDisplay } from "./data-display";
 
@@ -78,6 +79,36 @@ export const labels: Record<string, string> = {
   reason: "原因",
   validationReason: "具体校验原因",
   knowledgeUpdates: "知识更新诊断",
+  lifecycle: "生命周期",
+  validity: "有效性",
+  currentState: "当前状态",
+  current_state: "当前状态",
+  continuityNotes: "连续性说明",
+  continuity_notes: "连续性说明",
+  retentionReason: "保留理由",
+  retention_reason: "保留理由",
+  domain: "经历语境",
+  owner: "归属",
+  setting_key: "设定槽位",
+  operation: "补丁方式",
+  destination: "迁移去向",
+  target_id: "目标条目",
+  manifest_sha256: "清单摘要",
+  migrated_at: "迁移时间",
+  revisions_json: "迁移前修订",
+  experience_id: "经历 ID",
+  update_id: "阶段 ID",
+  runtime_event_id: "原始消息事件 ID",
+  actor_uid: "来源用户",
+  message_timestamp: "消息时间",
+  relation: "证据关系",
+  resulting_state: "阶段结果",
+  supersedes_update_id: "更正的阶段",
+  started_at: "开始时间",
+  created_at: "创建时间",
+  participants_json: "参与者",
+  aliases_json: "别名",
+  keywords_json: "关键词",
 };
 const values: Record<string, string> = {
   active: "有效 / 进行中",
@@ -100,6 +131,19 @@ const values: Record<string, string> = {
   reflection: "反思",
   conversation: "对话",
   legacy: "旧版迁移",
+  ongoing: "进行中",
+  completed: "已完成（保留历史）",
+  valid: "有效",
+  disputed: "有争议",
+  shared_story: "共同故事",
+  pending: "待审批",
+  rejected: "已拒绝",
+  override: "覆盖",
+  supplement: "补充",
+  experience: "自身经历",
+  user_memory: "用户记忆",
+  setting_review: "设定待审核（未生效）",
+  diary_archive: "观察归档（不补发）",
 };
 export const human = (value: unknown) => values[String(value)] ?? String(value ?? "未设置");
 export function documentOf(row: Record<string, unknown>): Record<string, unknown> | null {
@@ -148,10 +192,11 @@ export function ReadableValue({
   }
   if (typeof value === "object")
     return <ReadableFields value={value as Record<string, unknown>} userName={userName} />;
-  if (["uid", "subject_uid", "subjectUid"].includes(field) && userName)
+  if (["uid", "subject_uid", "subjectUid", "actor_uid", "owner"].includes(field) && userName)
     return <>{userName(String(value))}</>;
   if (
     /(?:_at|At)$/u.test(field) ||
+    field === "message_timestamp" ||
     ["ts", "oldCursorTs", "newCursorTs", "nighty_timestamp", "last_morning_greet"].includes(field)
   )
     return <>{stamp(value)}</>;
@@ -161,7 +206,18 @@ export function ReadableValue({
         ? value
           ? "是"
           : "否"
-        : ["kind", "confidence", "status", "origin", "category"].includes(field)
+        : [
+              "kind",
+              "confidence",
+              "status",
+              "origin",
+              "category",
+              "domain",
+              "lifecycle",
+              "validity",
+              "operation",
+              "destination",
+            ].includes(field)
           ? human(value)
           : String(value)}
     </span>
@@ -191,10 +247,12 @@ export function ReadableFields({
 export function KnowledgeRelated({
   id,
   version,
+  kind,
   userName,
 }: {
   id: string;
   version: unknown;
+  kind?: unknown;
   userName: (uid: string) => ReactNode;
 }) {
   const revisions = useQuery({
@@ -214,6 +272,24 @@ export function KnowledgeRelated({
   const embedding = index.data?.rows[0]?.data;
   return (
     <Space orientation="vertical" style={{ width: "100%", marginTop: 20 }}>
+      <Typography.Title level={5}>结构化记录与来源（只读）</Typography.Title>
+      <Space wrap>
+        {(kind === "event"
+          ? [
+              ["bot_experiences", "id", "经历状态"],
+              ["bot_experience_updates", "experience_id", "关键阶段"],
+              ["bot_experience_evidence", "experience_id", "来源快照"],
+            ]
+          : [["group_concepts", "id", "概念定义"]]
+        ).map(([table, field, label]) => (
+          <Link
+            key={table}
+            to={`/database?${new URLSearchParams({ table: table!, field: field!, search: id })}`}
+          >
+            {label}
+          </Link>
+        ))}
+      </Space>
       <Typography.Title level={5}>检索索引</Typography.Title>
       {index.isError ? (
         <Alert type="error" title={index.error.message} />

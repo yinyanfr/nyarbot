@@ -65,6 +65,7 @@ export function browseTable(db: SqliteDatabase, name: string, query: URLSearchPa
     users: { uid: "uid" },
     user_memory_records: { uid: "subject_uid", status: "status" },
     knowledge_records: { kind: "kind", status: "status" },
+    bot_rules: { status: "status" },
     knowledge_revisions: { recordId: "record_id" },
     knowledge_embeddings: { recordId: "record_id" },
     bot_experiences: { lifecycle: "lifecycle", validity: "validity" },
@@ -78,6 +79,15 @@ export function browseTable(db: SqliteDatabase, name: string, query: URLSearchPa
     if (value) {
       clauses.push(`${quote(column)} = ?`);
       params.push(value);
+    }
+  }
+  if (name === "knowledge_records") {
+    for (const field of ["lifecycle", "validity"]) {
+      const value = query.get(field);
+      if (value) {
+        clauses.push(`json_extract(document_json, '$.${field}') = ?`);
+        params.push(value);
+      }
     }
   }
   const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";

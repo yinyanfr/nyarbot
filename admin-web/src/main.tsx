@@ -95,10 +95,12 @@ function Login() {
 const navItems = [
   { key: "/", icon: <DashboardOutlined />, label: "概览" },
   { key: "/users", icon: <TeamOutlined />, label: "用户查看器" },
-  { key: "/memories", icon: <ReadOutlined />, label: "记忆查看器" },
-  { key: "/diary", icon: <FileTextOutlined />, label: "日记管理" },
-  { key: "/knowledge", icon: <ReadOutlined />, label: "事件与概念" },
-  { key: "/rules", icon: <SafetyCertificateOutlined />, label: "长期规则" },
+  { key: "/memories", icon: <ReadOutlined />, label: "用户记忆" },
+  { key: "/experiences", icon: <ReadOutlined />, label: "猫的自身经历" },
+  { key: "/concepts", icon: <ReadOutlined />, label: "群内概念" },
+  { key: "/rules", icon: <SafetyCertificateOutlined />, label: "授权设定" },
+  { key: "/diary", icon: <FileTextOutlined />, label: "日记与观察" },
+  { key: "/archives", icon: <DatabaseOutlined />, label: "旧事件迁移档案" },
   { key: "/database", icon: <DatabaseOutlined />, label: "数据库浏览器" },
   { key: "/console", icon: <ThunderboltOutlined />, label: "功能控制台" },
   { key: "/logs", icon: <FileTextOutlined />, label: "运行日志" },
@@ -142,10 +144,26 @@ function Workspace({ session, logout }: { session: Session; logout: () => Promis
         <Menu
           selectedKeys={[location.pathname]}
           mode="inline"
-          items={navItems.map((item) => ({
-            ...item,
-            label: <NavLink to={item.key}>{item.label}</NavLink>,
-          }))}
+          items={[
+            { ...navItems[0]!, label: <NavLink to="/">概览</NavLink> },
+            ...[
+              {
+                label: "记忆与内容",
+                paths: ["/users", "/memories", "/experiences", "/concepts", "/rules", "/diary"],
+              },
+              { label: "内部数据", paths: ["/archives", "/database"] },
+              { label: "运行与维护", paths: ["/console", "/logs", "/audit"] },
+            ].map(({ label, paths }) => ({
+              type: "group" as const,
+              label,
+              children: navItems
+                .filter((item) => paths.includes(item.key))
+                .map((item) => ({
+                  ...item,
+                  label: <NavLink to={item.key}>{item.label}</NavLink>,
+                })),
+            })),
+          ]}
         />
         <div className={styles.sideFoot}>
           <Tag color="green">单群机器人</Tag>
@@ -172,6 +190,12 @@ function Workspace({ session, logout }: { session: Session; logout: () => Promis
             <Route path="/memories" element={<DataBrowser key="memories" group="memories" />} />
             <Route path="/diary" element={<DataBrowser key="diary" group="diary" />} />
             <Route path="/knowledge" element={<DataBrowser key="knowledge" group="knowledge" />} />
+            <Route
+              path="/experiences"
+              element={<DataBrowser key="experiences" group="experiences" />}
+            />
+            <Route path="/concepts" element={<DataBrowser key="concepts" group="concepts" />} />
+            <Route path="/archives" element={<DataBrowser key="archives" group="archives" />} />
             <Route path="/rules" element={<DataBrowser key="rules" group="rules" />} />
             <Route path="/database" element={<DataBrowser key="database" />} />
             <Route path="/console" element={<Console />} />

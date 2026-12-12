@@ -156,6 +156,18 @@ test("business filters use exact identities and combine with text search", async
   const revisions = browseTable(db, "knowledge_revisions", new URLSearchParams({ recordId: "k1" }));
   assert.equal(revisions.total, 1);
   assert.equal((revisions.rows[0]!.data as Record<string, unknown>).record_id, "k1");
+  db.prepare("UPDATE knowledge_records SET document_json=? WHERE id=?").run(
+    JSON.stringify({ lifecycle: "completed", validity: "valid" }),
+    "k1",
+  );
+  for (const [filters, total] of [
+    [{ kind: "event", lifecycle: "completed", validity: "valid" }, 1],
+    [{ kind: "event", lifecycle: "ongoing" }, 0],
+    [{ kind: "event", validity: "retracted" }, 0],
+    [{ lifecycle: "' OR 1=1 --" }, 0],
+  ] as const) {
+    assert.equal(browseTable(db, "knowledge_records", new URLSearchParams(filters)).total, total);
+  }
 });
 const command = (
   table: string,
