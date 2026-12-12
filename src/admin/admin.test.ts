@@ -333,6 +333,20 @@ test("admin log stream excludes payloads and redacts URLs and credentials", () =
   assert.equal(getAdminLogs(logs.at(-1)!.seq).length, 0);
 });
 
+test("voice diagnostics expose only known reasons and stages", () => {
+  const stream = adminLogStream();
+  const write = (msg: string, data: object) => {
+    stream.write(JSON.stringify({ msg, level: 30, time: 123, text: "PRIVATE", ...data }));
+    return getAdminLogs().at(-1)?.details;
+  };
+  assert.deepEqual(write("voice: skipped", { reason: "busy", requested: true }), {
+    reason: "busy",
+    requested: true,
+  });
+  assert.equal(write("voice: skipped", { reason: "PRIVATE", requested: true }), undefined);
+  assert.deepEqual(write("voice: failed", { stage: "delivery" }), { stage: "delivery" });
+});
+
 test("admin logs expose only bounded and redacted compaction diagnostics", (t) => {
   const previous = process.env.TEST_API_KEY;
   process.env.TEST_API_KEY = "sensitive-provider-key";
@@ -398,7 +412,9 @@ test("admin logs expose only bounded and redacted compaction diagnostics", (t) =
       evidenceEventIds: ["event-1"],
     }),
   );
-  assert.equal(getAdminLogs().at(-1)!.details?.validationReason, "来源消息已编辑，请使用最新版本");
+  const details = getAdminLogs().at(-1)!.details;
+  assert.ok(details && "validationReason" in details);
+  assert.equal(details.validationReason, "来源消息已编辑，请使用最新版本");
 });
 
 test("knowledge CRUD keeps verified evidence, revision history and index versioning", async () => {

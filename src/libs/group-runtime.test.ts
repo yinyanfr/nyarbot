@@ -550,6 +550,10 @@ test("records bot text or sticker events and treats persistence as best effort",
   assert.equal(harness.events[0]!.chatId, "-100");
   assert.equal(harness.events[0]!.name, "test_bot");
   assert.deepEqual(harness.events[2]!.mediaRefs, [{ type: "sticker", fileId: "sticker" }]);
+  const replyTo = { uid: "2", name: "Alice", messageId: 10 };
+  await harness.runtime.recordBotMessages({ messages: ["收到"], messageId: 11, replyTo });
+  assert.equal(harness.events[3]?.messageId, 11);
+  assert.deepEqual(harness.events[3]?.replyTo, replyTo);
 
   const failed = createHarness({
     appendRuntimeEvent: async () => {

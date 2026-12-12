@@ -14,7 +14,20 @@ function redact(value: string): string {
 
 const safeText = z.string().max(300).transform(redact);
 const evidenceIds = z.array(z.string().max(80).transform(redact)).max(16);
-// Only these two known diagnostics may expose structured fields. Unknown keys are stripped.
+// Only known diagnostics may expose structured fields. Unknown keys are stripped.
+const voiceSkip = z.object({
+  reason: z.enum([
+    "disabled",
+    "no_intent",
+    "busy",
+    "preview_cooldown",
+    "supplement_cooldown",
+    "invalid_intent",
+    "missing_text",
+  ]),
+  requested: z.boolean(),
+});
+const voiceFailure = z.object({ stage: z.enum(["synthesis", "delivery"]) });
 const compactionDetails = z.object({
   oldCursorTs: z.number(),
   newCursorTs: z.number(),
@@ -43,7 +56,7 @@ const records: {
   time: number;
   level: number;
   message: string;
-  details?: z.infer<typeof compactionDetails>;
+  details?: z.infer<typeof compactionDetails | typeof voiceSkip | typeof voiceFailure>;
 }[] = [];
 let seq = 0;
 
@@ -58,7 +71,11 @@ export function adminLogStream() {
           entry.msg === "compaction knowledge update rejected by validation or budget" ||
           entry.msg === "compaction retirement rejected; summary and cursor preserved"
             ? compactionDetails.safeParse(entry)
-            : undefined;
+            : entry.msg === "voice: skipped"
+              ? voiceSkip.safeParse(entry)
+              : entry.msg === "voice: failed"
+                ? voiceFailure.safeParse(entry)
+                : undefined;
         records.push({
           seq: ++seq,
           time: entry.time,

@@ -30,19 +30,21 @@ export function validateVoice(input: unknown): VoiceIntent {
   return intent;
 }
 
-/** Only current, program-supplied user text can enable the voice-only exception. */
-export function isRepeatRequest(text: string): boolean {
-  // Fail closed: quoted reports, negations and general spoken answers must
-  // retain text. Only recognize a direct instruction with supplied content.
-  const request = text
+function normalizeRequest(text: string): string {
+  return text
     .trim()
     .replace(/^@\w+\s+/u, "")
-    .replace(/^(?:猫猫|猫|喵)[，,：:\s]+/u, "")
-    .replace(/^(?:请|麻烦你|麻烦)\s*/u, "")
-    .replace(/^(?:用日语|用语音)\s*/u, "");
+    .replace(/^(?:猫猫?|喵)(?:[，,：:\s]+|(?!(?:说|讲|表示)[：:“「『"]))/u, "")
+    .replace(/^(?:那你|请你?|麻烦你?|帮我|给我|是让你)\s*/u, "")
+    .replace(/^(?:(?:用日语|用语音|继续|再)\s*){1,3}/u, "");
+}
+
+/** Only current, program-supplied user text can enable the voice-only exception. */
+export function isRepeatRequest(text: string): boolean {
+  const request = normalizeRequest(text);
   return (
-    /^(?:跟我|跟着我)(?:念|读|说)\s*[：:]?\s*[^\s：:][\s\S]*$/u.test(request) ||
-    /^(?:(?:鹦鹉)?学舌|复读|复述|重复一遍|(?:念|读|说)(?:一下|一句|一声|一遍|出这句)?)\s*(?:[：:]\s*\S[\s\S]*|[“「『"][\s\S]+[”」』"])\s*$/u.test(
+    /^(?:跟我|跟着我)(?:念|读)\s*[：:]?\s*[^\s：:][\s\S]*$/u.test(request) ||
+    /^(?:(?:跟我|跟着我)说|(?:鹦鹉)?学舌|复读|复述|重复一遍|(?:朗读|念|读|说)(?:一下|一句|一声|一遍|出这句)?)\s*(?:[：:]\s*\S[\s\S]*|[“「『"][\s\S]+[”」』"][吧呀啊喵。！!]*)\s*$/u.test(
       request,
     ) ||
     /^说(?:一句|一声)\s*(?:早安|早上好|晚安|おはよう|おやすみ)[呀啊喵哦吧~～。！!]*$/u.test(
@@ -52,8 +54,32 @@ export function isRepeatRequest(text: string): boolean {
   );
 }
 
+export function declinesVoice(text: string): boolean {
+  return /(?:不要|不用|别再?|不许|禁止|请勿|不想听|不需要|不发)(?:再|给我|发|用|听|说|来|一条|一段|个|的|你|\s){0,6}(?:语音|朗读|跟读|复读|念|开口|出声|说话)/u.test(
+    text,
+  );
+}
+
 export function isVoiceRequest(text: string): boolean {
-  return isRepeatRequest(text) || /语音|开口|说话|出声|声音|voice|speak/iu.test(text);
+  if (isRepeatRequest(text)) return true;
+  const request = normalizeRequest(text);
+  if (
+    declinesVoice(text) ||
+    /^(?:别|不要|不用|不许|禁止|请勿|他[说让]|她[说让]|[“「『"])/u.test(request)
+  )
+    return false;
+  if (/^(?:朗读|说话|开口|念)(?:是什么|的意思|怎么写|算数|算话)/u.test(request)) return false;
+  return (
+    /^(?:朗读|念(?!旧|头|书|经|念不忘)|读(?:一下|一遍|出来|这句|这段)|(?:发|来|回)(?:一?[个条段句])?语音|开口|出声|说话|speak\b|voice\b)/iu.test(
+      request,
+    ) ||
+    /^(?:@\w+\s*)?(?:猫猫?|喵)?[，,：:\s]*(?:请你?|麻烦你?|帮我|给我|那你|是让你|你能否?|你可以)?\s*(?:再|继续)?(?:把[^。！？\n]{1,60})?用语音/u.test(
+      text.trim(),
+    ) ||
+    /^(?:你能|你?能不能|你?能否|你?可以|来|想听|让我听).{0,12}(?:语音|声音|朗读|念一遍)|^(?:怎么|为什么)没发语音|^(?:前|后)半句(?:都|还)?没念/u.test(
+      request,
+    )
+  );
 }
 
 export function greetingVoice(messages: string[]): VoiceIntent | undefined {
@@ -220,7 +246,7 @@ export interface VoiceServiceDependencies {
   fetch: typeof fetch;
   encode: (wav: Buffer, signal: AbortSignal) => Promise<Buffer>;
   now: () => number;
-  warn: () => void;
+  warn: (stage: "synthesis" | "delivery") => void;
 }
 
 export function createVoiceService(overrides: Partial<VoiceServiceDependencies> = {}) {
@@ -229,12 +255,12 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
     fetch: globalThis.fetch,
     encode: encodeVoice,
     now: Date.now,
-    warn: () => logger.warn("voice: synthesis or delivery failed"),
+    warn: (stage) => logger.warn({ stage }, "voice: failed"),
     ...overrides,
   };
   const shutdown = new AbortController();
   let busy = false;
-  let lastAttempt = -Infinity;
+  let lastPreview = -Infinity;
   let lastSupplement = -Infinity;
   let styles: z.infer<typeof speakersSchema>[number]["styles"] | undefined;
 
@@ -281,46 +307,56 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
       messages: string[];
       repeatAllowed?: boolean;
       requested?: boolean;
+      preview?: boolean;
+      onFailure?: (stage: "synthesis" | "delivery") => void;
       signal?: AbortSignal;
       canSend?: () => boolean;
       send: (audio: VoiceAudio, signal: AbortSignal) => Promise<void>;
     }): Promise<string | null> {
-      if (!deps.url || shutdown.signal.aborted || params.signal?.aborted) return null;
-      const selected = params.intent ?? greetingVoice(params.messages);
-      if (!selected) return null;
-      const time = deps.now();
-      if (
-        busy ||
-        time - lastAttempt < 15_000 ||
-        (!params.requested && time - lastSupplement < 600_000)
-      )
+      const skip = (reason: string) => {
+        logger.info({ reason, requested: !!params.requested }, "voice: skipped");
         return null;
+      };
+      if (shutdown.signal.aborted || params.signal?.aborted) return null;
+      if (!deps.url) return params.requested ? skip("disabled") : null;
+      const selected = params.intent ?? greetingVoice(params.messages);
+      if (!selected) return params.requested ? skip("no_intent") : null;
+      const time = deps.now();
+      if (busy) return skip("busy");
+      if (params.preview && time - lastPreview < 15_000) return skip("preview_cooldown");
+      if (!params.preview && !params.requested && time - lastSupplement < 600_000)
+        return skip("supplement_cooldown");
       let intent: VoiceIntent;
       try {
         intent = validateVoice(selected);
       } catch {
-        return null;
+        return skip("invalid_intent");
       }
       if (!params.messages.length && !(intent.mode === "repeat" && params.repeatAllowed))
-        return null;
+        return skip("missing_text");
       if (params.canSend?.() === false) return null;
       busy = true;
-      lastAttempt = time;
-      if (!params.requested) lastSupplement = time;
+      if (params.preview) lastPreview = time;
+      else if (!params.requested) lastSupplement = time;
       const signal = AbortSignal.any([
         shutdown.signal,
         AbortSignal.timeout(45_000),
         ...(params.signal ? [params.signal] : []),
       ]);
+      let stage: "synthesis" | "delivery" = "synthesis";
       try {
         const audio = await synthesize(intent, signal);
         signal.throwIfAborted();
         if (params.canSend?.() === false) return null;
+        stage = "delivery";
         await params.send(audio, signal);
         return `[日语语音・${intent.style}] ${intent.text}`;
       } catch {
         styles = undefined;
-        if (!signal.aborted) deps.warn();
+        if (!shutdown.signal.aborted && !params.signal?.aborted) {
+          deps.warn(stage);
+          params.onFailure?.(stage);
+        }
         return null;
       } finally {
         busy = false;

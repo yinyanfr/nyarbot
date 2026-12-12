@@ -125,7 +125,7 @@ export async function startAdminServer(controls: AdminControls, now = Date.now) 
           }),
           messages: [],
           repeatAllowed: true,
-          requested: true,
+          preview: true,
           send: async (value) => {
             audio = { data: value.data.toString("base64"), duration: value.duration };
           },

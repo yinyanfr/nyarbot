@@ -68,8 +68,20 @@ import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
 import { getDismissRetryCount } from "./ai-dispatch.js";
 import { telegramSignal } from "../libs/abort.js";
-import { voiceService, isRepeatRequest, isVoiceRequest, type VoiceIntent } from "../libs/voice.js";
-import { notifyActiveRule, notifyRuleCandidate, setupBotRuleHandlers } from "./bot-rules.js";
+import {
+  voiceService,
+  declinesVoice,
+  isRepeatRequest,
+  isVoiceRequest,
+  type VoiceIntent,
+} from "../libs/voice.js";
+import {
+  confirmRuleFollowup,
+  RULE_CONFIRMATION,
+  notifyActiveRule,
+  notifyRuleCandidate,
+  setupBotRuleHandlers,
+} from "./bot-rules.js";
 import { proposeBotRule, retractBotRule } from "../services/bot-rules.js";
 import {
   formatRollResult,
@@ -152,16 +164,16 @@ async function sendTextMessageWithReplyFallback(params: {
   formatted?: string;
   replyToMessageId?: number;
   signal?: AbortSignal;
-}): Promise<void> {
+}): Promise<Message.TextMessage> {
   const { ctx, chatId, text, formatted, replyToMessageId, signal } = params;
 
-  const sendPlain = async (withReply: boolean): Promise<void> => {
+  const sendPlain = async (withReply: boolean) => {
     const sendParams: Record<string, unknown> = {};
     if (withReply && replyToMessageId !== undefined) {
       sendParams.reply_parameters = { message_id: replyToMessageId };
     }
     signal?.throwIfAborted();
-    await ctx.api.sendMessage(chatId, text, sendParams, telegramSignal(signal));
+    return ctx.api.sendMessage(chatId, text, sendParams, telegramSignal(signal));
   };
 
   try {
@@ -170,8 +182,7 @@ async function sendTextMessageWithReplyFallback(params: {
       sendParams.reply_parameters = { message_id: replyToMessageId };
     }
     if (formatted !== undefined) {
-      await ctx.api.sendMessage(chatId, formatted, sendParams, telegramSignal(signal));
-      return;
+      return await ctx.api.sendMessage(chatId, formatted, sendParams, telegramSignal(signal));
     }
   } catch (err) {
     if (isReplyTargetMissingError(err) && replyToMessageId !== undefined) {
@@ -180,30 +191,27 @@ async function sendTextMessageWithReplyFallback(params: {
         "sendAiMessages: reply target missing, retrying without reply",
       );
       try {
-        await ctx.api.sendMessage(
+        return await ctx.api.sendMessage(
           chatId,
           formatted!,
           { parse_mode: "HTML" },
           telegramSignal(signal),
         );
-        return;
       } catch {
-        await sendPlain(false);
-        return;
+        return sendPlain(false);
       }
     }
   }
 
   try {
-    await sendPlain(replyToMessageId !== undefined);
+    return await sendPlain(replyToMessageId !== undefined);
   } catch (err) {
     if (isReplyTargetMissingError(err) && replyToMessageId !== undefined) {
       logger.info(
         { replyToMessageId },
         "sendAiMessages: plain-text reply target missing, retrying without reply",
       );
-      await sendPlain(false);
-      return;
+      return sendPlain(false);
     }
     throw err;
   }
@@ -608,7 +616,7 @@ async function sendAiMessages(
   const sentMessages: string[] = [];
   let sentStickerFileId: string | null = null;
 
-  const trackText = async (text: string): Promise<void> => {
+  const trackText = async (text: string, receipt?: Message.TextMessage): Promise<void> => {
     dependencies.touchBotActivity();
     dependencies.pushMessage(
       config.tgGroupId,
@@ -616,7 +624,12 @@ async function sendAiMessages(
       config.botUsername,
       text.slice(0, MAX_BUFFER_TEXT),
     );
-    await dependencies.runtime.recordBotMessages({ messages: [text] });
+    const target = receipt?.reply_to_message;
+    await dependencies.runtime.recordBotMessages({
+      messages: [text],
+      ...(receipt?.message_id ? { messageId: receipt.message_id } : {}),
+      ...(target ? { replyTo: { ...getMessageSender(target), messageId: target.message_id } } : {}),
+    });
   };
 
   const trackSticker = async (fileId: string): Promise<void> => {
@@ -631,26 +644,6 @@ async function sendAiMessages(
     await dependencies.runtime.recordBotMessages({ messages: [], stickerFileId: fileId });
   };
 
-  if (messages.length === 0 && !params.voice) {
-    // No text messages — if there's a sticker, send it with a reply reference
-    if (stickerFileId) {
-      try {
-        await sendStickerWithReplyFallback({
-          ctx,
-          chatId,
-          stickerFileId,
-          replyToMessageId,
-          ...(signal ? { signal } : {}),
-        });
-        sentStickerFileId = stickerFileId;
-        await trackSticker(stickerFileId);
-      } catch (err) {
-        logger.warn({ err, stickerFileId }, "sendAiMessages: sticker dispatch failed");
-      }
-    }
-    return { messages: sentMessages, stickerFileId: sentStickerFileId };
-  }
-
   // First message replies to the user's message; subsequent messages are
   // sent standalone (like a human typing follow-up lines).
   let textDispatchFailed = false;
@@ -662,7 +655,7 @@ async function sendAiMessages(
       const parts = telegramMessageParts(text, formatted);
       for (const [index, part] of parts.entries()) {
         signal?.throwIfAborted();
-        await sendTextMessageWithReplyFallback({
+        const receipt = await sendTextMessageWithReplyFallback({
           ctx,
           chatId,
           text: part.text,
@@ -671,7 +664,7 @@ async function sendAiMessages(
           ...(signal ? { signal } : {}),
         });
         sentMessages.push(part.text);
-        await trackText(part.text);
+        await trackText(part.text, receipt);
       }
     } catch (err) {
       logger.warn({ err, i }, "sendAiMessages: failed to send message");
@@ -688,7 +681,17 @@ async function sendAiMessages(
   // Dispatch sticker after all text messages, if any
   if (stickerFileId && !textDispatchFailed) {
     try {
-      await ctx.api.sendSticker(chatId, stickerFileId, undefined, telegramSignal(signal));
+      if (!messages.length && !params.voice) {
+        await sendStickerWithReplyFallback({
+          ctx,
+          chatId,
+          stickerFileId,
+          replyToMessageId,
+          ...(signal ? { signal } : {}),
+        });
+      } else {
+        await ctx.api.sendSticker(chatId, stickerFileId, undefined, telegramSignal(signal));
+      }
       sentStickerFileId = stickerFileId;
       await trackSticker(stickerFileId);
     } catch (err) {
@@ -696,13 +699,30 @@ async function sendAiMessages(
     }
   }
 
-  if (!textDispatchFailed) {
-    const currentText = ctx.msg?.text ?? ctx.msg?.caption ?? "";
+  const currentText = ctx.msg?.text ?? ctx.msg?.caption ?? "";
+  const requested = isVoiceRequest(currentText);
+  const repeatAllowed = isRepeatRequest(currentText);
+  const clarifying =
+    requested &&
+    !repeatAllowed &&
+    !params.voice &&
+    sentMessages.some((text) =>
+      /哪(?:句|一|段|个|里)|(?:念|读|说)什么|发给我|发来|贴出来|[？?]/u.test(text),
+    );
+  if (
+    !textDispatchFailed &&
+    !clarifying &&
+    (requested || (!declinesVoice(currentText) && (params.voice || messages.length)))
+  ) {
+    let failure: "synthesis" | "delivery" | undefined;
     const voiceMarker = await (dependencies.dispatchVoice ?? voiceService.dispatch)({
       ...(params.voice ? { intent: params.voice } : {}),
       messages: sentMessages,
-      repeatAllowed: isRepeatRequest(currentText),
-      requested: isVoiceRequest(currentText),
+      repeatAllowed,
+      requested,
+      onFailure: (stage) => {
+        failure = stage;
+      },
       ...(signal ? { signal } : {}),
       send: async ({ data, duration }, voiceSignal) => {
         const options = {
@@ -733,8 +753,13 @@ async function sendAiMessages(
     if (voiceMarker) {
       sentMessages.push(voiceMarker);
       await trackText(voiceMarker);
-    } else if (params.voice && messages.length === 0 && !signal?.aborted) {
-      const fallback = "这次没能发出语音喵，稍后再试吧";
+    } else if (((params.voice && messages.length === 0) || requested) && !signal?.aborted) {
+      const fallback =
+        failure === "delivery"
+          ? "这次没能确认语音是否送达喵。"
+          : failure === "synthesis"
+            ? "这次语音合成失败了喵。"
+            : "这次没能发出语音喵，稍后再试吧";
       await sendTextMessageWithReplyFallback({
         ctx,
         chatId,
@@ -837,6 +862,32 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
         });
       }
       const replyTo = ctx.msg?.reply_to_message;
+      const current = ctx.msg;
+      if (
+        current?.from &&
+        String(current.from.id) === config.tgAdminUid &&
+        !current.sender_chat &&
+        !isForwardedMessage(current) &&
+        replyTo?.from?.id === ctx.me.id &&
+        RULE_CONFIRMATION.test(current.text?.trim() ?? "")
+      ) {
+        const answer = await confirmRuleFollowup(
+          ctx.api,
+          runtimeContext?.recentEvents ?? [],
+          current.message_id,
+          String(ctx.me.id),
+          abortSignal,
+        );
+        await dependencies.replyAndTrack(
+          ctx,
+          answer,
+          replyToMessageId,
+          false,
+          "normal",
+          abortSignal,
+        );
+        return;
+      }
       if (replyTo) {
         const sender = getMessageSender(replyTo);
         const replyUid = sender.uid;

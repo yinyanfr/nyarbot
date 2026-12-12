@@ -473,6 +473,8 @@ class SingleGroupRuntime {
 
   async recordBotMessages(params: {
     messages: string[];
+    messageId?: number;
+    replyTo?: RuntimeReplyRef;
     stickerFileId?: string | null;
     kind?: RuntimeEventRecord["kind"];
   }): Promise<void> {
@@ -483,6 +485,8 @@ class SingleGroupRuntime {
           chatId: this.dependencies.config.tgGroupId,
           kind: params.kind ?? "bot_message",
           uid: "bot",
+          ...(params.messageId != null ? { messageId: params.messageId } : {}),
+          ...(params.replyTo ? { replyTo: params.replyTo } : {}),
           name: this.dependencies.config.botUsername,
           text: message,
           sourceText: message,
