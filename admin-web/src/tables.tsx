@@ -20,6 +20,8 @@ import { EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined } from "@ant-de
 import { api, pretty, stamp } from "./api";
 import { documentOf, human, KnowledgeRelated, labels, ReadableFields } from "./readable";
 import styles from "./styles.module.css";
+import { DataDisplay } from "./data-display";
+import { RecordSummary } from "./record-summary";
 
 interface Column {
   name: string;
@@ -210,7 +212,7 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
   const business = ["users", "memories", "knowledge"].includes(group ?? "");
   const directory = useQuery({
     queryKey: ["rows", "user-directory"],
-    enabled: business,
+    enabled: true,
     queryFn: async () => {
       const users: Record<string, unknown>[] = [];
       for (let page = 1; page <= 10000; page++) {
@@ -456,37 +458,51 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
           )}
         </Space>
         {data.isError && <Alert type="error" title={data.error.message} showIcon />}
-        <Table<DataRow>
-          size="middle"
-          loading={data.isFetching}
-          dataSource={data.data?.rows ?? []}
+        <DataDisplay
+          rows={data.data?.rows ?? []}
           rowKey={(row) => row.revision}
-          scroll={{ x: "max-content" }}
-          pagination={{
-            current: page,
-            pageSize: 25,
-            total: data.data?.total ?? 0,
-            showSizeChanger: false,
-            showTotal: (total) => `共 ${total} 条`,
-            onChange: setPage,
-          }}
-          onChange={(_pagination, _filters, sorter, extra) => {
-            if (extra.action === "sort" && !Array.isArray(sorter)) {
-              setSort(sorter.order ? String(sorter.columnKey) : "");
-              setDirection(sorter.order === "ascend" ? "asc" : "desc");
-              setPage(1);
-            }
-          }}
-          columns={[
-            {
-              title: "操作",
-              key: "actions",
-              fixed: "left",
-              width: 100,
-              render: (_, row) => (
-                <Space>
+          loading={data.isFetching}
+          pageSize={25}
+          pagination={{ current: page, total: data.data?.total ?? 0, onChange: setPage }}
+          simpleToolbar={
+            <>
+              <Select
+                aria-label="简单显示排序字段"
+                placeholder="默认排序"
+                allowClear
+                value={effectiveSort || undefined}
+                style={{ minWidth: 140 }}
+                options={table?.columns.map((column) => ({
+                  value: column.name,
+                  label: labels[column.name] ?? column.name,
+                }))}
+                onChange={(value) => {
+                  setSort(value ?? "");
+                  setPage(1);
+                }}
+              />
+              <Select
+                aria-label="简单显示排序方向"
+                value={direction}
+                options={[
+                  { value: "desc", label: "降序" },
+                  { value: "asc", label: "升序" },
+                ]}
+                onChange={(value) => {
+                  setDirection(value);
+                  setPage(1);
+                }}
+              />
+            </>
+          }
+          renderItem={(row) => (
+            <RecordSummary
+              table={table?.name ?? ""}
+              row={row.data}
+              userName={userLink}
+              actions={
+                <>
                   <Button
-                    type="text"
                     size="small"
                     aria-label="查看详情"
                     icon={<EyeOutlined />}
@@ -494,70 +510,120 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                   />
                   {table?.writable && (
                     <Button
-                      type="text"
                       size="small"
                       aria-label="编辑记录"
                       icon={<EditOutlined />}
                       onClick={() => openEdit("update", row)}
                     />
                   )}
-                </Space>
-              ),
-            },
-            ...(business
-              ? (group === "knowledge"
-                  ? ["kind", "title", "summary", "status", "version", "updated_at"]
-                  : group === "users"
-                    ? ["nickname", "uid", "timezone"]
-                    : [
-                        "subject_uid",
-                        "content",
-                        "kind",
-                        "importance",
-                        "confidence",
-                        "status",
-                        "recorded_at",
-                      ]
-                ).map((name) => ({
-                  title: labels[name] ?? name,
-                  key: name,
-                  dataIndex: ["data", name],
-                  sorter: table?.columns.some((column) => column.name === name) ?? false,
-                  sortOrder:
-                    effectiveSort === name
-                      ? direction === "asc"
-                        ? ("ascend" as const)
-                        : ("descend" as const)
-                      : null,
-                  width: name === "content" || name === "summary" ? 320 : 180,
-                  render: (_: unknown, row: DataRow) => {
-                    const value =
-                      group === "knowledge" && ["title", "summary"].includes(name)
-                        ? documentOf(row.data)?.[name]
-                        : row.data[name];
-                    return name === "subject_uid"
-                      ? userLink(String(value))
-                      : name.endsWith("_at")
-                        ? stamp(value)
-                        : cell(
-                            ["kind", "confidence", "status"].includes(name)
-                              ? human(value)
-                              : (value ?? "未设置"),
-                          );
-                  },
-                }))
-              : (data.data?.columns ?? [])
-                  .filter((c) => !["source_json", "document_json", "vector"].includes(c.name))
-                  .map((column) => ({
-                    title: column.name,
-                    dataIndex: ["data", column.name],
-                    key: column.name,
-                    width: 180,
-                    sorter: true,
-                    render: cell,
-                  }))),
-          ]}
-        />
+                </>
+              }
+            />
+          )}
+        >
+          <Table<DataRow>
+            size="middle"
+            loading={data.isFetching}
+            dataSource={data.data?.rows ?? []}
+            rowKey={(row) => row.revision}
+            scroll={{ x: "max-content" }}
+            pagination={{
+              current: page,
+              pageSize: 25,
+              total: data.data?.total ?? 0,
+              showSizeChanger: false,
+              showTotal: (total) => `共 ${total} 条`,
+              onChange: setPage,
+            }}
+            onChange={(_pagination, _filters, sorter, extra) => {
+              if (extra.action === "sort" && !Array.isArray(sorter)) {
+                setSort(sorter.order ? String(sorter.columnKey) : "");
+                setDirection(sorter.order === "ascend" ? "asc" : "desc");
+                setPage(1);
+              }
+            }}
+            columns={[
+              {
+                title: "操作",
+                key: "actions",
+                fixed: "left",
+                width: 100,
+                render: (_, row) => (
+                  <Space>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label="查看详情"
+                      icon={<EyeOutlined />}
+                      onClick={() => setSelected(row)}
+                    />
+                    {table?.writable && (
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="编辑记录"
+                        icon={<EditOutlined />}
+                        onClick={() => openEdit("update", row)}
+                      />
+                    )}
+                  </Space>
+                ),
+              },
+              ...(business
+                ? (group === "knowledge"
+                    ? ["kind", "title", "summary", "status", "version", "updated_at"]
+                    : group === "users"
+                      ? ["nickname", "uid", "timezone"]
+                      : [
+                          "subject_uid",
+                          "content",
+                          "kind",
+                          "importance",
+                          "confidence",
+                          "status",
+                          "recorded_at",
+                        ]
+                  ).map((name) => ({
+                    title: labels[name] ?? name,
+                    key: name,
+                    dataIndex: ["data", name],
+                    sorter: table?.columns.some((column) => column.name === name) ?? false,
+                    sortOrder:
+                      effectiveSort === name
+                        ? direction === "asc"
+                          ? ("ascend" as const)
+                          : ("descend" as const)
+                        : null,
+                    width: name === "content" || name === "summary" ? 320 : 180,
+                    render: (_: unknown, row: DataRow) => {
+                      const value =
+                        group === "knowledge" && ["title", "summary"].includes(name)
+                          ? documentOf(row.data)?.[name]
+                          : row.data[name];
+                      return name === "subject_uid"
+                        ? userLink(String(value))
+                        : name.endsWith("_at")
+                          ? stamp(value)
+                          : cell(
+                              ["kind", "confidence", "status"].includes(name)
+                                ? human(value)
+                                : (value ?? "未设置"),
+                            );
+                    },
+                  }))
+                : (data.data?.columns ?? [])
+                    .filter((c) => !["source_json", "document_json", "vector"].includes(c.name))
+                    .map((column) => ({
+                      title: column.name,
+                      dataIndex: ["data", column.name],
+                      key: column.name,
+                      width: 180,
+                      sorter: true,
+                      render: cell,
+                    }))),
+            ]}
+          />
+        </DataDisplay>
       </Card>
       {!business && (
         <Card title="表结构与关联" size="small">

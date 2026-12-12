@@ -4,6 +4,7 @@ import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography } fro
 import { api, stamp } from "./api";
 import { ReadableFields } from "./readable";
 import styles from "./styles.module.css";
+import { DataDisplay } from "./data-display";
 
 interface Log {
   seq: number;
@@ -88,39 +89,69 @@ export function Logs() {
           <Tag>{live ? "自动刷新中" : "已暂停自动刷新"}</Tag>
         </Space>
         {logs.isError && <Alert type="error" title={logs.error.message} showIcon />}
-        <Table<Log>
-          rowKey="seq"
-          size="small"
-          dataSource={rows}
+        <DataDisplay
+          rows={rows}
+          rowKey={(line) => line.seq}
           loading={logs.isPending}
-          scroll={{ x: 700 }}
-          pagination={{ pageSize: 20, showSizeChanger: false }}
-          locale={{ emptyText: "暂无符合条件的日志" }}
-          expandable={{
-            rowExpandable: (line) => Boolean(line.details),
-            expandedRowRender: (line) => <ReadableFields value={line.details!} />,
-          }}
-          columns={[
-            { title: "时间（北京时间）", dataIndex: "time", width: 190, render: stamp },
-            {
-              title: "级别",
-              dataIndex: "level",
-              width: 100,
-              render: (value: number) => (
-                <Tag color={value >= 50 ? "red" : value >= 40 ? "orange" : "default"}>
-                  {levels.find((item) => item.value === value)?.label ?? value}
+          pageSize={20}
+          renderItem={(line) => (
+            <>
+              <Space wrap>
+                <Tag color={line.level >= 50 ? "red" : line.level >= 40 ? "orange" : "default"}>
+                  {levels.find((item) => item.value === line.level)?.label ?? line.level}
                 </Tag>
-              ),
-            },
-            {
-              title: "消息（展开查看诊断）",
-              dataIndex: "message",
-              render: (value: string) => (
-                <span style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{value}</span>
-              ),
-            },
-          ]}
-        />
+                <Typography.Text type="secondary">{stamp(line.time)}</Typography.Text>
+              </Space>
+              <Typography.Paragraph className={styles.simpleContent}>
+                {line.message}
+              </Typography.Paragraph>
+              {line.details && (
+                <details>
+                  <summary>查看诊断</summary>
+                  <ReadableFields value={line.details} />
+                </details>
+              )}
+            </>
+          )}
+        >
+          {(pagination) => (
+            <Table<Log>
+              rowKey="seq"
+              size="small"
+              dataSource={rows}
+              loading={logs.isPending}
+              scroll={{ x: 700 }}
+              pagination={{ ...pagination, showSizeChanger: false }}
+              locale={{ emptyText: "暂无符合条件的日志" }}
+              expandable={{
+                rowExpandable: (line) => Boolean(line.details),
+                expandedRowRender: (line) => <ReadableFields value={line.details!} />,
+              }}
+              columns={[
+                { title: "时间（北京时间）", dataIndex: "time", width: 190, render: stamp },
+                {
+                  title: "级别",
+                  dataIndex: "level",
+                  width: 100,
+                  render: (value: number) => (
+                    <Tag color={value >= 50 ? "red" : value >= 40 ? "orange" : "default"}>
+                      {levels.find((item) => item.value === value)?.label ?? value}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: "消息（展开查看诊断）",
+                  dataIndex: "message",
+                  render: (value: string) => (
+                    <span style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+                      {value}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </DataDisplay>
       </Card>
     </Space>
   );

@@ -17,6 +17,7 @@ async function businessFixture(page: Page) {
     title: "项目上线",
     summary: "管理页面上线",
     status: "active",
+    startedAt: 1764547200000,
     participants: ["101"],
     keywords: ["管理后台"],
     evidence: [{ uid: "101", quote: "已经上线", eventId: "source1", ts: 1 }],
@@ -34,6 +35,7 @@ async function businessFixture(page: Page) {
         confidence: "fact",
         status: "active",
         recorded_at: index + 1,
+        expires_at: 1893456000000,
       })),
       { id: "other", subject_uid: "1010", content: "另一位用户的记忆", status: "active" },
     ],
@@ -68,6 +70,16 @@ async function businessFixture(page: Page) {
       },
     ],
     knowledge_embeddings: [{ record_id: "k1", version: 2, model_key: "test-model" }],
+    diary: [{ date: "2026-12-12", generated_diary: "今天的日记正文" }],
+    diary_publications: [
+      { date: "2026-12-12", destination: "channel", detail: "message-123" },
+      { date: "2026-12-12", destination: "github", detail: "commit-abc" },
+    ],
+    diary_observations: [
+      { event: "观察到大家上线", subject_uid: "101", recorded_at: "2026-12-12T00:00:00Z" },
+    ],
+    bot_rules: [{ id: "rule1", content: "不要催大家睡觉", status: "active", created_at: 1 }],
+    runtime_events: [{ id: "e1", text: "运行事件正文", uid: "101", ts: 1 }],
   };
   const columnsOf = (table: string) =>
     Object.keys(rows[table]?.[0] ?? {}).map((name) => ({
@@ -125,9 +137,12 @@ async function businessFixture(page: Page) {
     const offset = (Number(url.searchParams.get("page") ?? 1) - 1) * size;
     return route.fulfill({
       json: {
-        rows: data
-          .slice(offset, offset + size)
-          .map((data) => ({ data, revision: String(data.id ?? data.uid ?? data.version) })),
+        rows: data.slice(offset, offset + size).map((data) => ({
+          data,
+          revision: String(
+            data.id ?? data.uid ?? data.version ?? `${data.date}:${data.destination}`,
+          ),
+        })),
         total: data.length,
         columns: columnsOf(table),
         writable: true,
@@ -136,6 +151,202 @@ async function businessFixture(page: Page) {
   });
   return requests;
 }
+
+for (const mobile of [false, true]) {
+  test(`data display defaults and cards work on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: mobile ? 390 : 1280, height: 844 });
+    const requests = await businessFixture(page);
+    await page.goto("/memories?uid=101");
+    const simple = page.getByRole("radio", { name: "简单显示", exact: true });
+    const normal = page.getByRole("radio", { name: "正常显示", exact: true });
+    await expect(mobile ? simple : normal).toBeChecked();
+    if (mobile) {
+      const label = page.locator(".ant-segmented-item-label").filter({ hasText: "简单显示" });
+      await expect(label.locator("svg")).toBeVisible();
+      expect(await label.boundingBox()).toMatchObject({ width: expect.any(Number) });
+      expect((await label.boundingBox())!.width).toBeLessThan(80);
+    } else await simple.locator("..").click();
+    const cards = page.getByRole("list", { name: "简单数据列表" });
+    await expect(cards.getByRole("listitem")).toHaveCount(25);
+    await expect(cards.getByRole("listitem").first()).toContainText("猫的记忆 25");
+    await expect(cards.getByRole("listitem").first()).toContainText("同名猫（101）");
+    await expect(cards.getByRole("listitem").first()).toContainText("有效时间：");
+    await expect(cards.getByRole("listitem").first()).toContainText("2030");
+    if (mobile) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    }
+    await page.locator(".ant-pagination-item-2").click();
+    await expect(cards.getByRole("listitem")).toHaveCount(1);
+    await normal.locator("..").click();
+    await expect(page.getByRole("table")).toContainText("猫的记忆 0");
+    await simple.locator("..").click();
+    await expect(cards.getByRole("listitem")).toHaveCount(1);
+    await page.getByRole("combobox", { name: "简单显示排序方向" }).click();
+    await page.getByTitle("升序", { exact: true }).click();
+    await expect
+      .poll(() =>
+        requests
+          .filter((url) => url.searchParams.get("table") === "user_memory_records")
+          .at(-1)
+          ?.searchParams.get("direction"),
+      )
+      .toBe("asc");
+    await expect(cards.getByRole("listitem").first()).toContainText("猫的记忆 0");
+    await cards.getByRole("button", { name: "查看详情" }).first().click();
+    await expect(page.getByRole("dialog")).toContainText("内容");
+    for (const [path, content] of [
+      ["/users", "同名猫"],
+      ["/knowledge", "管理页面上线"],
+      ["/diary", "今天的日记正文"],
+      ["/rules", "不要催大家睡觉"],
+      ["/database?table=runtime_events", "运行事件正文"],
+      ["/database?table=diary_observations", "观察到大家上线"],
+    ]) {
+      await page.goto(path);
+      if (!mobile)
+        await page.getByRole("radio", { name: "简单显示", exact: true }).locator("..").click();
+      await expect(cards).toContainText(content);
+      await expect(cards.getByRole("button", { name: "查看详情" }).first()).toBeVisible();
+    }
+  });
+}
+
+test("mobile task, audit and log collections support simple cards and normal tables", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await businessFixture(page);
+  await page.route("**/api/admin/jobs", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "job1",
+          action: "pause",
+          status: "success",
+          ts: 1,
+          result: JSON.stringify({ paused: true }),
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/admin/job?*", (route) => route.fulfill({ json: null }));
+  await page.route("**/api/admin/audit", (route) =>
+    route.fulfill({
+      json: [{ id: 1, action: "update", target: "users", actor: "101", ts: 1, result: "success" }],
+    }),
+  );
+  await page.route("**/api/admin/logs", (route) =>
+    route.fulfill({
+      json: [{ seq: 1, message: "语音跳过", time: 1, level: 30, details: { reason: "busy" } }],
+    }),
+  );
+  for (const [path, content] of [
+    ["/console", "暂停主动发言"],
+    ["/audit", "update"],
+    ["/logs", "语音跳过"],
+  ]) {
+    await page.goto(path);
+    const cards = page.getByRole("list", { name: "简单数据列表" });
+    await expect(cards).toContainText(content);
+    await expect(page.getByRole("radio", { name: "简单显示", exact: true })).toBeChecked();
+    if (path === "/console") {
+      await cards.getByRole("button", { name: "查看结果" }).click();
+      await expect(page.getByRole("dialog")).toContainText("主动发言已暂停");
+      await page
+        .getByRole("button", { name: /^关\s*闭$/u })
+        .last()
+        .click();
+    }
+    if (path === "/logs") {
+      await cards.getByText("查看诊断", { exact: true }).click();
+      await expect(cards).toContainText("busy");
+    }
+    await page.getByRole("radio", { name: "正常显示", exact: true }).locator("..").click();
+    await expect(page.getByRole("table")).toContainText(content);
+  }
+});
+
+test("client-paginated collections keep the current page in both display directions", async ({
+  page,
+}) => {
+  await businessFixture(page);
+  await page.route("**/api/admin/logs", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 61 }, (_, index) => ({
+        seq: index,
+        time: index + 1,
+        level: 30,
+        message: `log-${index}`,
+      })),
+    }),
+  );
+  await page.route("**/api/admin/jobs", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 19 }, (_, index) => ({
+        id: `job-${index}`,
+        action: `task-${index}`,
+        status: "success",
+        ts: index + 1,
+      })),
+    }),
+  );
+  await page.route("**/api/admin/audit", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 31 }, (_, index) => ({
+        id: index,
+        action: `audit-${index}`,
+        actor: "101",
+        target: "users",
+        result: "success",
+        ts: index + 1,
+      })),
+    }),
+  );
+  for (const [path, second, third] of [
+    ["/logs", "log-40", "log-20"],
+    ["/console", "task-6", "task-12"],
+    ["/audit", "audit-10", "audit-20"],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("table")).toBeVisible();
+    await page.locator(".ant-pagination-item-2").click();
+    await expect(page.getByRole("table").getByText(second, { exact: true })).toBeVisible();
+    await page.getByRole("radio", { name: "简单显示", exact: true }).locator("..").click();
+    const cards = page.getByRole("list", { name: "简单数据列表" });
+    await expect(page.locator(".ant-pagination-item-active")).toHaveText("2");
+    await expect(cards.getByText(second, { exact: true })).toBeVisible();
+    await page.locator(".ant-pagination-item-3").click();
+    await expect(cards.getByText(third, { exact: true })).toBeVisible();
+    await page.getByRole("radio", { name: "正常显示", exact: true }).locator("..").click();
+    await expect(page.locator(".ant-pagination-item-active")).toHaveText("3");
+    await expect(page.getByRole("table").getByText(third, { exact: true })).toBeVisible();
+  }
+});
+
+test("publication cards distinguish destinations and delivery results on desktop and mobile", async ({
+  page,
+}) => {
+  await businessFixture(page);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/diary?table=diary_publications");
+    if (width >= 768)
+      await page.getByRole("radio", { name: "简单显示", exact: true }).locator("..").click();
+    const cards = page.getByRole("list", { name: "简单数据列表" }).getByRole("listitem");
+    await expect(cards).toHaveCount(2);
+    const channel = cards.filter({ hasText: "channel" });
+    await expect(channel).toContainText("2026-12-12");
+    await expect(channel).toContainText("发布目的地：channel");
+    await expect(channel).toContainText("交付结果：message-123");
+    const github = cards.filter({ hasText: "github" });
+    await expect(github).toContainText("2026-12-12");
+    await expect(github).toContainText("交付结果：commit-abc");
+  }
+});
 
 test("users and memories have separate views, exact nickname filters and paginated personal memories", async ({
   page,
