@@ -6,7 +6,7 @@ Optional Japanese voice messages: self-hosted AivisSpeech / Kohaku, four styles,
 
 A tsundere high-school catgirl AI that lives inside your Telegram group chat.
 
-[![Release](https://img.shields.io/badge/release-1.3.0-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.4.0-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.md#prerequisites)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -248,7 +248,7 @@ Husky + lint-staged automatically run Prettier and ESLint on staged `.ts` files.
 
 ## Release Notes
 
-- Release version: [`1.3.0`](CHANGELOG.md): optional React management website, business-data editing, serialized console tasks and audits; unchanged SQLite v7. Ordinary Telegram users see only a placeholder. See the [release/rollback runbook (Chinese)](docs/release-1.3.0.zh-CN.md). Final CI, image scans, deployment and real-login acceptance are recorded in the Release/PR.
+- Release version: [`1.4.0`](CHANGELOG.md): mobile-first simple cards with shared pagination, clearer user/memory and knowledge viewers, explicit voice-request fixes, separate cooldowns, and long-term rule confirmation bound to real Telegram reply chains. SQLite stays at v7. See the [release/rollback runbook (Chinese)](docs/release-1.4.0.zh-CN.md). Final CI, image scans, deployment and real-login/voice acceptance are recorded in the Release/PR.
 - Highlights: SQLite v7 events/concepts and approved long-term rules; on-demand Telegram attachments in offline CodeAct, limited to 20 MiB per file, three files and 40 MiB per turn. PDF/Office/EPUB libraries, archive tools and FFmpeg are preinstalled; no eager attachment parsing, OCR or speech transcription.
 - From 1.2.2, rebuild only the bot and add the website; preserve the Engine, broker, offline worker and shared services. Earlier CodeAct upgrades still require matching components. [Administration course (Chinese)](https://yinyanfr.github.io/nyarbot/admin-web/)
 

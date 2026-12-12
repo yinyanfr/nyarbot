@@ -89,6 +89,35 @@ test("voice accepts only short Japanese and the four fixed styles", () => {
   assert.equal(isRepeatRequest("用语音回答这个问题"), false);
   assert.equal(isRepeatRequest("用语音说一下怎么解决这个问题"), false);
   assert.equal(isVoiceRequest("猫开口说话"), true);
+  for (const text of [
+    "念",
+    "那你念吧",
+    "朗读一下",
+    "再念一遍",
+    "用语音读这句话",
+    "发语音啦",
+    "请发一段语音",
+    "你能用语音回答吗",
+    "请把这句话用语音读出来",
+    "请你再用语音说一遍",
+  ]) {
+    assert.equal(isVoiceRequest(text), true, text);
+    assert.equal(isRepeatRequest(text), false, text);
+  }
+  for (const text of [
+    "不要朗读“こんにちは”",
+    "他说继续念",
+    "“朗读”是什么意思",
+    "念旧",
+    "猫说：“こんにちは”",
+    "请你跟我说说怎么学日语",
+    "能不能不要发语音了",
+    "可以不用语音吗",
+    "朗读是什么意思？",
+    "说话算数吗",
+  ]) {
+    assert.equal(isVoiceRequest(text), false, text);
+  }
   assert.equal(greetingVoice(["早安喵"])?.style, "ノーマル");
   assert.equal(greetingVoice(["晚安，早点休息"])?.style, "ねむたい");
   assert.equal(greetingVoice(["普通聊天"]), undefined);
@@ -115,6 +144,9 @@ test("voice-only authorization requires a direct repeat instruction with content
     "猫，请用日语说一句晚安",
     "请用语音读一下：“我喜欢你”",
     "复读：你好",
+    "朗读“こんにちは”",
+    "继续念“こんばんは”",
+    "@test_bot 猫再念一遍：おはよう",
     "说「大好きだよ」",
     "repeat after me: hello",
     "say the following:hello",
@@ -184,20 +216,22 @@ test("supplements require delivered text, only authenticated repeat requests per
   );
 });
 
-test("greetings attach by default; spontaneous cooldown, requested bypass, global attempt gate and cache", async () => {
+test("requested and fixed voice bypass cooldowns; previews and spontaneous voice are independent", async () => {
   const f = fixture();
   const send = async () => undefined;
   assert.ok(await f.service.dispatch({ messages: ["晚安"], send }));
   assert.equal(new URL(f.requests[1]!.url).searchParams.get("speaker"), "345");
-  assert.equal(
-    await f.service.dispatch({ intent, messages: ["text"], requested: true, send }),
-    null,
-  );
-  f.advance(15_000);
+  const preview = { intent, messages: ["preview"], preview: true, send };
+  assert.ok(await f.service.dispatch(preview));
+  assert.equal(await f.service.dispatch(preview), null);
+  assert.ok(await f.service.dispatch({ messages: ["晚安"], requested: true, send }));
+  assert.ok(await f.service.dispatch({ messages: ["早安"], requested: true, send }));
   assert.equal(await f.service.dispatch({ messages: ["早安"], send }), null);
+  f.advance(15_000);
+  assert.ok(await f.service.dispatch(preview));
   assert.ok(await f.service.dispatch({ intent, messages: ["text"], requested: true, send }));
   assert.equal(f.requests.filter((r) => r.url.endsWith("/speakers")).length, 1);
-  f.advance(600_000);
+  f.advance(585_000);
   assert.ok(await f.service.dispatch({ messages: ["早安"], send }));
 });
 
@@ -229,10 +263,7 @@ test("disabled, invalid, missing model/style, failed delivery and HTTP errors ne
   const failed = fixture();
   assert.equal(await failed.service.dispatch({ intent, messages: ["x"], send }), null);
   assert.equal(failed.warnings(), 1);
-  assert.equal(
-    await failed.service.dispatch({ intent, messages: ["x"], requested: true, send }),
-    null,
-  );
+  assert.equal(await failed.service.dispatch({ intent, messages: ["x"], send }), null);
 });
 
 test("streamed response, WAV duration and encoded output are independently bounded", async () => {

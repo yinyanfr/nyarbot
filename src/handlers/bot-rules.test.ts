@@ -4,7 +4,13 @@ import { Bot } from "grammy";
 import { initDatabase, closeDatabase } from "../services/database.js";
 import config from "../configs/env.js";
 import { listBotRules, proposeBotRule } from "../services/bot-rules.js";
-import { notifyActiveRule, notifyRuleCandidate, setupBotRuleHandlers } from "./bot-rules.js";
+import {
+  confirmRuleFollowup,
+  notifyActiveRule,
+  notifyRuleCandidate,
+  setupBotRuleHandlers,
+} from "./bot-rules.js";
+import type { RuntimeEventRecord } from "../services/persistence.js";
 
 beforeEach(() => initDatabase(":memory:"));
 afterEach(() => closeDatabase());
@@ -64,6 +70,83 @@ function fixture() {
     });
   return { bot, calls, callback };
 }
+
+test("admin confirmation requires a recent direct correction and matching bot acknowledgement", async () => {
+  const { bot, calls } = fixture();
+  const original: RuntimeEventRecord = {
+    chatId: config.tgGroupId,
+    messageId: 10,
+    uid: config.tgAdminUid,
+    name: "admin",
+    kind: "user_message",
+    text: "[回复] 猫不要一直催睡觉了",
+    sourceText: "猫不要一直催睡觉了",
+    sourceEligible: true,
+    replyTo: { uid: "100", name: "bot" },
+    ts: 1,
+    mediaRefs: [],
+    urls: [],
+  };
+  const reply = {
+    ...original,
+    kind: "bot_message",
+    uid: "bot",
+    messageId: 11,
+    replyTo: { uid: config.tgAdminUid, name: "admin", messageId: 10 },
+    text: "**不催了喵**",
+    ts: 2,
+  } satisfies RuntimeEventRecord;
+  const confirm = {
+    ...original,
+    messageId: 12,
+    sourceText: "加入长期记忆",
+    ts: 30001,
+    replyTo: { uid: "100", name: "bot", messageId: 11, text: "不催了喵" },
+  };
+  for (const events of [
+    [{ ...original, uid: "other" }, reply, confirm],
+    [{ ...original, sourceEligible: false }, reply, confirm],
+    [original, reply, { ...confirm, ts: 150000 }],
+    [original, reply, { ...confirm, sourceText: "不要加入长期记忆" }],
+    [original, { ...reply, messageId: 15 }, confirm],
+    [original, { ...reply, replyTo: { ...reply.replyTo, messageId: 8 } }, confirm],
+    [original, reply, { ...original, uid: "other", messageId: 13 }, confirm],
+    [original, reply, { ...confirm, uid: "other" }],
+  ]) {
+    assert.match(await confirmRuleFollowup(bot.api, events, 12, "100"), /没能确认/);
+  }
+  assert.equal(listBotRules().length, 0);
+  const later = { ...original, uid: "other", messageId: 13, ts: 32000 };
+  assert.match(
+    await confirmRuleFollowup(bot.api, [original, reply, confirm, later], 12, "100"),
+    /生效/,
+  );
+  assert.equal(listBotRules()[0]?.source_message, 10);
+  assert.equal(listBotRules()[0]?.content, original.sourceText);
+  assert.equal(calls.length, 1);
+
+  const second = { ...original, messageId: 20, sourceText: "猫不要一直催大家睡觉了" };
+  const saved = proposeBotRule(
+    { ...second, text: second.sourceText },
+    { content: "不要催群友睡觉", reason: "管理员要求", quote: second.sourceText },
+  );
+  const secondReply = { ...reply, messageId: 21, replyTo: { ...reply.replyTo, messageId: 20 } };
+  const secondConfirm = {
+    ...confirm,
+    messageId: 22,
+    replyTo: { ...confirm.replyTo, messageId: 21 },
+  };
+  assert.match(
+    await confirmRuleFollowup(bot.api, [second, secondReply, secondConfirm], 22, "100"),
+    /生效/,
+  );
+  assert.deepEqual(
+    listBotRules()
+      .filter((r) => r.source_message === 20)
+      .map((r) => r.id),
+    [saved.id],
+  );
+});
 
 test("approval uses authenticated private callbacks, sends active notification and undo is idempotent", async () => {
   const f = fixture();

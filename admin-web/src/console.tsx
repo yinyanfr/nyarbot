@@ -20,6 +20,7 @@ import {
 import { api, stamp } from "./api";
 import { ReadableFields } from "./readable";
 import styles from "./styles.module.css";
+import { DataDisplay } from "./data-display";
 
 const actions = [
   {
@@ -80,9 +81,9 @@ const actions = [
     name: "コハク语音预听",
     openLabel: "配置语音预听",
     submitLabel: "合成预听音频",
-    effect: "仅网页播放 · 占用共享冷却",
+    effect: "仅网页播放 · 预听独立冷却 15 秒",
     description:
-      "按所选日语台词和四种风格合成音频，在任务结果中播放，不发群消息；共享现有并发与 15 秒冷却。",
+      "按所选日语台词和四种风格合成音频，在任务结果中播放，不发群消息；共享合成并发，预听独立冷却 15 秒。",
   },
   {
     action: "index",
@@ -226,41 +227,76 @@ export function Console() {
       </Row>
       <Card title="任务记录" extra={<Tag>每 3 秒更新</Tag>}>
         {jobs.isError && <Alert type="error" title={jobs.error.message} />}
-        <Table<Job>
-          rowKey="id"
-          size="small"
-          dataSource={jobs.data ?? []}
+        <DataDisplay
+          rows={jobs.data ?? []}
+          rowKey={(job) => job.id}
           loading={jobs.isPending}
-          scroll={{ x: 600 }}
-          columns={[
-            { title: "时间", dataIndex: "ts", render: stamp },
-            {
-              title: "任务",
-              dataIndex: "action",
-              render: (value: string) => actions.find((a) => a.action === value)?.name ?? value,
-            },
-            {
-              title: "状态",
-              dataIndex: "status",
-              render: (value: string) => (
+          pageSize={6}
+          renderItem={(job) => (
+            <>
+              <div className={styles.simpleRecordHeading}>
+                <Typography.Text strong>
+                  {actions.find((a) => a.action === job.action)?.name ?? job.action}
+                </Typography.Text>
                 <Tag
-                  color={value === "success" ? "green" : value === "running" ? "processing" : "red"}
+                  color={
+                    job.status === "success"
+                      ? "green"
+                      : job.status === "running"
+                        ? "processing"
+                        : "red"
+                  }
                 >
-                  {value}
+                  {job.status}
                 </Tag>
-              ),
-            },
-            {
-              title: "结果",
-              render: (_, job) => (
-                <Button type="link" onClick={() => setView(job)}>
-                  查看结果
-                </Button>
-              ),
-            },
-          ]}
-          pagination={{ pageSize: 6, showSizeChanger: false }}
-        />
+              </div>
+              <Typography.Text type="secondary">{stamp(job.ts)}</Typography.Text>
+              <Button type="link" onClick={() => setView(job)}>
+                查看结果
+              </Button>
+            </>
+          )}
+        >
+          {(pagination) => (
+            <Table<Job>
+              rowKey="id"
+              size="small"
+              dataSource={jobs.data ?? []}
+              loading={jobs.isPending}
+              scroll={{ x: 600 }}
+              columns={[
+                { title: "时间", dataIndex: "ts", render: stamp },
+                {
+                  title: "任务",
+                  dataIndex: "action",
+                  render: (value: string) => actions.find((a) => a.action === value)?.name ?? value,
+                },
+                {
+                  title: "状态",
+                  dataIndex: "status",
+                  render: (value: string) => (
+                    <Tag
+                      color={
+                        value === "success" ? "green" : value === "running" ? "processing" : "red"
+                      }
+                    >
+                      {value}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: "结果",
+                  render: (_, job) => (
+                    <Button type="link" onClick={() => setView(job)}>
+                      查看结果
+                    </Button>
+                  ),
+                },
+              ]}
+              pagination={{ ...pagination, showSizeChanger: false }}
+            />
+          )}
+        </DataDisplay>
       </Card>
       <Modal
         title={selected?.name}
@@ -370,25 +406,50 @@ export function Audit() {
       />
       {data.isError && <Alert type="error" title={data.error.message} />}
       <Card>
-        <Table
-          rowKey="id"
-          dataSource={data.data ?? []}
+        <DataDisplay
+          rows={data.data ?? []}
+          rowKey={(row) => row.id}
           loading={data.isPending}
-          scroll={{ x: 700 }}
-          columns={[
-            { title: "时间", dataIndex: "ts", render: stamp },
-            { title: "Telegram ID", dataIndex: "actor" },
-            { title: "操作", dataIndex: "action" },
-            { title: "对象", dataIndex: "target" },
-            {
-              title: "结果",
-              dataIndex: "result",
-              render: (value: string) => (
-                <Tag color={value === "success" ? "green" : "default"}>{value}</Tag>
-              ),
-            },
-          ]}
-        />
+          renderItem={(row) => (
+            <>
+              <div className={styles.simpleRecordHeading}>
+                <Typography.Text strong>{row.action}</Typography.Text>
+                <Tag color={row.result === "success" ? "green" : "default"}>{row.result}</Tag>
+              </div>
+              <Typography.Paragraph className={styles.simpleContent}>
+                对象：{row.target}
+              </Typography.Paragraph>
+              <div className={styles.simpleMeta}>
+                操作人：{row.actor}
+                <br />
+                时间：{stamp(row.ts)}
+              </div>
+            </>
+          )}
+        >
+          {(pagination) => (
+            <Table
+              rowKey="id"
+              dataSource={data.data ?? []}
+              loading={data.isPending}
+              scroll={{ x: 700 }}
+              pagination={{ ...pagination, showSizeChanger: false }}
+              columns={[
+                { title: "时间", dataIndex: "ts", render: stamp },
+                { title: "Telegram ID", dataIndex: "actor" },
+                { title: "操作", dataIndex: "action" },
+                { title: "对象", dataIndex: "target" },
+                {
+                  title: "结果",
+                  dataIndex: "result",
+                  render: (value: string) => (
+                    <Tag color={value === "success" ? "green" : "default"}>{value}</Tag>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </DataDisplay>
       </Card>
     </Space>
   );

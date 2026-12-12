@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Alert, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { api, stamp } from "./api";
+import { DataDisplay } from "./data-display";
 
 export const labels: Record<string, string> = {
   uid: "Telegram ID",
@@ -236,27 +237,49 @@ export function KnowledgeRelated({
       )}
       <Typography.Title level={5}>修订记录</Typography.Title>
       {revisions.isError && <Alert type="error" title={revisions.error.message} />}
-      <Table<{ data: Record<string, unknown>; revision: string }>
-        rowKey="revision"
-        size="small"
+      <DataDisplay
+        rows={revisions.data?.rows ?? []}
+        rowKey={(row) => row.revision}
         loading={revisions.isPending}
-        dataSource={revisions.data?.rows ?? []}
-        pagination={false}
-        columns={[
-          { title: "版本", dataIndex: ["data", "version"] },
-          { title: "记录时间", dataIndex: ["data", "recorded_at"], render: stamp },
-        ]}
-        expandable={{
-          expandedRowRender: (row) => {
-            const value = documentOf(row.data);
-            return value ? (
-              <ReadableFields value={value} userName={userName} />
-            ) : (
-              <Alert type="warning" title="修订数据格式异常" />
-            );
-          },
-        }}
-      />
+        renderItem={(row) => (
+          <>
+            <Space wrap>
+              <Tag>版本 {String(row.data.version)}</Tag>
+              <Typography.Text type="secondary">{stamp(row.data.recorded_at)}</Typography.Text>
+            </Space>
+            <details>
+              <summary>查看修订内容</summary>
+              {documentOf(row.data) ? (
+                <ReadableFields value={documentOf(row.data)!} userName={userName} />
+              ) : (
+                <Alert type="warning" title="修订数据格式异常" />
+              )}
+            </details>
+          </>
+        )}
+      >
+        <Table<{ data: Record<string, unknown>; revision: string }>
+          rowKey="revision"
+          size="small"
+          loading={revisions.isPending}
+          dataSource={revisions.data?.rows ?? []}
+          pagination={false}
+          columns={[
+            { title: "版本", dataIndex: ["data", "version"] },
+            { title: "记录时间", dataIndex: ["data", "recorded_at"], render: stamp },
+          ]}
+          expandable={{
+            expandedRowRender: (row) => {
+              const value = documentOf(row.data);
+              return value ? (
+                <ReadableFields value={value} userName={userName} />
+              ) : (
+                <Alert type="warning" title="修订数据格式异常" />
+              );
+            },
+          }}
+        />
+      </DataDisplay>
     </Space>
   );
 }

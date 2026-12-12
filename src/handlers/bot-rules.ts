@@ -1,6 +1,7 @@
 import type { Api, Bot } from "grammy";
 import config from "../configs/env.js";
 import type { BotContext } from "./context.js";
+import type { RuntimeEventRecord } from "../services/persistence.js";
 import { splitTelegramText } from "../libs/format-telegram.js";
 import { telegramSignal, withTimeout } from "../libs/abort.js";
 import { logger } from "../libs/logger.js";
@@ -13,6 +14,96 @@ import {
   proposeBotRule,
   type BotRule,
 } from "../services/bot-rules.js";
+
+export const RULE_CONFIRMATION =
+  /^(?:请)?(?:加入|写入|存入|保存到)(?:猫的|你的)?(?:长期|长久)(?:记忆|规则)[。！!]*$/u;
+
+/** Resolve a short confirmation only against the immediately preceding direct exchange. */
+export async function confirmRuleFollowup(
+  api: Api,
+  events: RuntimeEventRecord[],
+  messageId: number,
+  botId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const clarify = "没能确认要保存的规则喵，请把对猫的要求和「加入长期记忆」写在同一条消息里。";
+  const currentIndex = events.findLastIndex(
+    (event) => event.messageId === messageId && event.chatId === config.tgGroupId,
+  );
+  const current = events[currentIndex];
+  if (
+    current?.messageId !== messageId ||
+    current.chatId !== config.tgGroupId ||
+    current.uid !== config.tgAdminUid ||
+    current.kind !== "user_message" ||
+    !current.sourceEligible ||
+    !RULE_CONFIRMATION.test(current.sourceText?.trim() ?? "") ||
+    current.ignoredReason ||
+    current.replyTo?.uid !== botId ||
+    !current.replyTo.messageId
+  )
+    return clarify;
+  const previousIndex = events
+    .slice(0, currentIndex)
+    .findLastIndex((event) => event.kind !== "bot_message");
+  const previous = events[previousIndex];
+  if (
+    !previous ||
+    previous.kind !== "user_message" ||
+    previous.uid !== current.uid ||
+    previous.chatId !== current.chatId ||
+    !previous.sourceEligible ||
+    previous.ignoredReason ||
+    !previous.messageId ||
+    previous.messageId >= current.replyTo.messageId ||
+    previous.replyTo?.uid !== botId ||
+    current.ts - previous.ts > 120_000 ||
+    !events
+      .slice(previousIndex + 1, currentIndex)
+      .some(
+        (event) =>
+          event.chatId === current.chatId &&
+          event.uid === "bot" &&
+          event.messageId === current.replyTo?.messageId &&
+          event.replyTo?.messageId === previous.messageId &&
+          event.replyTo?.uid === previous.uid,
+      )
+  )
+    return clarify;
+  const text = previous.sourceText?.trim();
+  if (
+    !text ||
+    text.length > 300 ||
+    !/^(?:猫猫?|你)[，, ]*(?:以后|今后)?(?:不要|别再|不许|禁止|请勿)/u.test(text)
+  )
+    return clarify;
+  signal?.throwIfAborted();
+  let rule: BotRule;
+  try {
+    const existing = listBotRules().find(
+      (item) =>
+        item.source_chat === previous.chatId &&
+        item.source_uid === previous.uid &&
+        item.source_message === previous.messageId,
+    );
+    rule =
+      existing ??
+      proposeBotRule(
+        { uid: previous.uid, chatId: previous.chatId, messageId: previous.messageId, text },
+        { content: text, quote: text, reason: `管理员在消息 ${messageId} 明确确认加入长期记忆` },
+      );
+  } catch (err) {
+    logger.warn({ err, messageId }, "rule follow-up save failed");
+    return "长期规则保存失败喵，请用 /longmemory 检查已有规则。";
+  }
+  try {
+    await notifyActiveRule(api, rule, signal);
+  } catch (err) {
+    logger.warn({ err, ruleId: rule.id }, "active rule DM failed");
+    return "长期规则已生效，但私聊通知失败，可用 /longmemory 查看。";
+  }
+  return "已加入猫的长期规则并生效喵。";
+}
 
 export async function notifyRuleCandidate(
   api: Api,

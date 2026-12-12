@@ -2,16 +2,33 @@
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-12
+
+### Added
+
+- Responsive normal/simple display controls across data viewers, knowledge revisions, tasks, logs and audits. Mobile defaults to readable cards and icon-only controls; desktop defaults to tables.
+- Simple cards retain detail/edit actions, ownership, status and relevant times. Diary publication cards show destination and delivery result.
+
 ### Changed
 
 - Split administrator user and memory viewers; add exact nickname/UID filtering, visible memory ownership, and paginated personal memories in user details.
 - Combine events and concepts in one business view with readable Chinese details, revision history and index status; retain the raw database browser and existing JSON editing/conflict semantics.
 - Give every console action explicit configuration and execution labels, effect descriptions and readable structured results; opening or cancelling a dialog never submits a task.
+- Separate spontaneous voice cooldown (10 minutes) from administrator previews (15 seconds), keeping synthesis concurrency at one. Explicit voice requests, `/nighty` and fixed wake-up greetings bypass and do not consume either cooldown.
 
 ### Fixed
 
 - Clear source pagination, search, sorting and selection when following database relations.
 - Restore server-side sorting for real business columns and show memory records newest first by default; do not offer SQL sorting for JSON-derived fields.
+- Preserve the current page when switching between table and card views, including client-paginated logs, jobs and audits.
+- Recognize current explicit reading/continuation requests, clarify missing content and report voice delivery failures without losing delivered text. Quoted or negated requests do not authorize voice-only replies; successful voice-only delivery does not trigger a fallback sticker.
+- Bind two-step administrator rule confirmation to the actual Telegram reply chain and original correction. Reuse an existing active rule from the same source instead of duplicating it or saving a behavior rule as user memory.
+
+### Docs and release gates
+
+- Extend administrator, voice and rule-confirmation guides and the engineering course with responsive-state, delivery and source-verification exercises.
+- npm audits of the bot, administrator website, course and migration tool report no known vulnerabilities, including development dependencies. This is not an image scan or a guarantee against unknown vulnerabilities.
+- SQLite remains v7; rebuild only the bot and administrator website. Preserve voice Engine, offline worker/broker, shared Telegram API and Ollama. CI, image scans, deployment evidence and outstanding real-login/voice acceptance belong in the PR/Release. See the [1.4.0 runbook](docs/release-1.4.0.zh-CN.md).
 
 ## [1.3.0] — 2026-12-11
 

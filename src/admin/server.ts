@@ -125,7 +125,7 @@ export async function startAdminServer(controls: AdminControls, now = Date.now) 
           }),
           messages: [],
           repeatAllowed: true,
-          requested: true,
+          preview: true,
           send: async (value) => {
             audio = { data: value.data.toString("base64"), duration: value.duration };
           },
@@ -188,7 +188,7 @@ export async function startAdminServer(controls: AdminControls, now = Date.now) 
         case "status": {
           const db = getDatabase();
           result = {
-            version: "1.3.0",
+            version: "1.4.0",
             uptime: process.uptime(),
             memory: process.memoryUsage().rss,
             time: Date.now(),

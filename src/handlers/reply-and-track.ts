@@ -135,6 +135,7 @@ export const replyAndTrack = createReplyAndTrack({
       async execute(signal) {
         const marker = await voiceService.dispatch({
           intent,
+          requested: true,
           messages: [text],
           signal,
           send: async ({ data, duration }, voiceSignal) => {

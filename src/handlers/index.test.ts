@@ -1253,7 +1253,7 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
     msg: { text: "@test_bot hello" },
     api: {
       sendChatAction: (...args: unknown[]) => callApi("sendChatAction", ...args),
-      sendMessage: (...args: unknown[]) => callApi("sendMessage", ...args),
+      sendMessage: (...args: unknown[]): Promise<unknown> => callApi("sendMessage", ...args),
       sendSticker: (...args: unknown[]) => callApi("sendSticker", ...args),
       sendVoice: (...args: unknown[]) => callApi("sendVoice", ...args),
       getFile: (...args: unknown[]) => callApi("getFile", ...args),
@@ -1367,6 +1367,20 @@ test("AI turn sends multi-message and sticker output and records delivered outpu
   assert.deepEqual(setup.turns[0]?.messages, ["one", "two"]);
 });
 
+test("AI text records the actual Telegram reply chain", async () => {
+  const setup = aiTurnFixture([{ action: "send", messages: ["**不催了**"], stickerFileId: null }]);
+  setup.ctx.api.sendMessage = async () => ({
+    message_id: 11,
+    reply_to_message: { message_id: 10, from: { id: 2, first_name: "Alice" } },
+  });
+  await setup.run();
+  assert.deepEqual(setup.recordedMessages[0], {
+    messages: ["**不催了**"],
+    messageId: 11,
+    replyTo: { uid: "2", name: "Alice", messageId: 10 },
+  });
+});
+
 test("AI voice follows delivered text and records Japanese transcript only after voice delivery", async () => {
   const voice = { text: "おやすみにゃ。", style: "ねむたい", mode: "supplement" };
   const setup = aiTurnFixture([{ action: "send", messages: ["晚安"], stickerFileId: null, voice }]);
@@ -1452,6 +1466,33 @@ test("failed pure voice produces a short text notice but failed supplement keeps
     if (!messages.length) assert.match(delivered[0]!, /没能发出语音/);
     else assert.equal(delivered[0], "正常回答");
   }
+});
+
+test("requested reading reports a missing voice even after a text reply", async () => {
+  const setup = aiTurnFixture([{ action: "send", messages: ["好喵"], stickerFileId: null }]);
+  setup.ctx.msg.text = "继续念“こんばんは”";
+  setup.dependencies.dispatchVoice = async (params) => {
+    assert.equal(params.requested, true);
+    assert.equal(params.repeatAllowed, true);
+    return null;
+  };
+  await setup.run();
+  const delivered = setup.turns[0]?.messages as string[];
+  assert.match(delivered[1]!, /没能发出语音/);
+});
+
+test("ambiguous request may clarify; sticker-only reading failure still gives notice", async () => {
+  const clarify = aiTurnFixture([
+    { action: "send", messages: ["要念哪一句？"], stickerFileId: null },
+  ]);
+  clarify.ctx.msg.text = "继续念";
+  clarify.dependencies.dispatchVoice = async () => assert.fail("clarification needs no speech");
+  await clarify.run();
+  assert.deepEqual(clarify.turns[0]?.messages, ["要念哪一句？"]);
+  const sticker = aiTurnFixture([{ action: "send", messages: [], stickerFileId: "cat" }]);
+  sticker.ctx.msg.text = "朗读“こんにちは”";
+  await sticker.run();
+  assert.match(String(sticker.turns[0]?.messages), /没能发出语音/);
 });
 
 test("AI turn invokes configured delay between messages", async () => {

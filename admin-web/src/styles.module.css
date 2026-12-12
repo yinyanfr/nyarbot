@@ -170,6 +170,57 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dataDisplay {
+  min-width: 0;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.displayToolbar {
+  margin-bottom: 16px;
+}
+.simpleRecords {
+  display: grid;
+  gap: 12px;
+}
+.simpleRecord {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.simpleRecordHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.simpleContent {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.simpleMeta {
+  color: var(--ant-color-text-secondary, #87978e);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.simpleMeta :global(.ant-btn-link) {
+  padding: 0;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
+.simplePagination {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
 .code,
 .detailText {
   margin: 8px 0;
@@ -251,6 +302,22 @@
   }
   .content {
     padding: 20px 12px;
+  }
+  .content > *,
+  .content :global(.ant-space-item) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .toolbar {
+    width: 100%;
+  }
+  .toolbar :global(.ant-select),
+  .toolbar :global(.ant-input-search) {
+    min-width: 0 !important;
+    max-width: 100%;
+  }
+  .content :global(.ant-card-body) {
+    padding: 12px;
   }
   .pageHeading {
     align-items: flex-start;

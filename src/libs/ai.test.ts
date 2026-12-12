@@ -214,6 +214,11 @@ test("Japanese supplement is bounded to one intent and does not replace ordinary
 test("only a program-authorized current repeat request can return voice-only, even alongside dismiss", async () => {
   const f = scripted([
     async (call) => {
+      const prepare = call.prepareStep as (params: { stepNumber: number }) => Promise<unknown>;
+      assert.deepEqual(await prepare({ stepNumber: 0 }), {
+        toolChoice: { type: "tool", toolName: "send_voice" },
+      });
+      assert.equal(await prepare({ stepNumber: 1 }), undefined);
       await runTool(call, "send_voice", {
         text: "大好きだよ。",
         style: "あまあま",

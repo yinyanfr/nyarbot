@@ -1362,6 +1362,7 @@ ${xmlEscape(JSON.stringify(conceptMatches))}
 send_message 负责正常文字回复。send_voice 只登记一条附加的日语语音，不能替代正常文字，不能朗读中文或外语；需要时先译成自然日语，外文人名转片假名。
 仅当前用户明确要求跟读/学舌/说一句话时，可用 mode=repeat 单独发语音，无需另发同义中文。普通语音回答仍需文字。
 当前允许纯学舌语音：${opts.voiceRequest?.repeatAllowed ? "是" : "否"}。
+${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优先调用 send_voice。朗读日语按原文完整念，不加口癖、晚安或催睡；不要用文字假称已念完。没有给出内容且指代不清时先询问。" : ""}
 平时语音只偶尔用于卖萌，不要每次调用；早安、晚安问候默认附带一句简短日语语音，台词结合语境。
 风格：ノーマル=日常/早安，あまあま=撒娇亲昵，せつなめ=委屈不舍，ねむたい=困倦/晚安。每轮最多一条、120字符、30秒，不要长篇朗读。
 工具登记不等于已成功发送。服务未启用时只发文字。
@@ -1537,7 +1538,7 @@ send_message 负责正常文字回复。send_voice 只登记一条附加的日�
       "当你了解到关于某个群友的、以后大概率还会用到的新信息时调用。用于记录该群友的兴趣、偏好、经历、习惯、项目、常驻地、作息、持续近况、账号名、角色名、常用工具或近期会反复提到的状态。" +
       "saveMemory 记录的是以后聊天里很可能还会复用的用户事实；不一定非得是永久稳定的人生设定。只要它会帮助你称呼、理解、接话、跟进、少犯错，就可以记。" +
       "writeDiary 记录的是今天发生过、值得回看的事件/原话/转折。两者可以同一轮同时调用。" +
-      "如果你不知道对方的 uid，就不要调用这个工具。",
+      "如果你不知道对方的 uid，就不要调用这个工具。对猫今后行为的普遍纠正（如不要催大家睡觉）应使用 saveBotRule，不能用个人记忆代替；只有工具确认生效后才能说已记为规则。",
     inputSchema: z.object({
       uid: z.string().describe("该群友的 Telegram 用户 ID"),
       memory: z
@@ -2342,6 +2343,13 @@ send_message 负责正常文字回复。send_voice 只登记一条附加的日�
       recallingThisStep = false;
       if (stepNumber === 0 && recallIntent === "explicit") {
         return { toolChoice: { type: "tool", toolName: "recallMemory" } };
+      }
+      if (
+        stepNumber === 0 &&
+        opts.voiceRequest?.repeatAllowed &&
+        (opts.voiceEnabled ?? !!config.aivisSpeechUrl)
+      ) {
+        return { toolChoice: { type: "tool", toolName: "send_voice" } };
       }
       if (
         stepNumber === 0 &&
