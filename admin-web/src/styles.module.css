@@ -37,6 +37,8 @@
   background: transparent;
   border-inline-end: none !important;
   padding: 8px;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
 }
 .brand {
   height: 100px;

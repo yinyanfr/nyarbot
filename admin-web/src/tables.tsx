@@ -64,6 +64,7 @@ const names: Record<string, string> = {
   group_concepts: "群内概念",
   knowledge_legacy_archive: "旧事件迁移档案",
   knowledge_revisions: "知识修订",
+  knowledge_embeddings: "结构化记忆检索索引",
   bot_rules: "长期设定",
   runtime_events: "运行事件",
   runtime_turns: "AI 轮次",
@@ -80,16 +81,80 @@ const groups: Record<string, string[]> = {
     "diary_publications",
     "diary_notification_deliveries",
   ],
-  knowledge: [
-    "bot_experiences",
-    "group_concepts",
-    "knowledge_records",
-    "bot_experience_updates",
-    "bot_experience_evidence",
-    "knowledge_legacy_archive",
-  ],
+  // The business view uses projection columns and filters; internal v8 tables
+  // remain available through the generic database browser.
+  knowledge: ["knowledge_records"],
+  experiences: ["knowledge_records"],
+  concepts: ["knowledge_records"],
+  archives: ["knowledge_legacy_archive"],
   rules: ["bot_rules"],
 };
+const tableCategories = [
+  { label: "用户与个人记忆", tables: ["users", "user_memory_records", "user_memory_embeddings"] },
+  { label: "授权设定", tables: ["bot_rules"] },
+  {
+    label: "自身经历与群内概念（结构化只读）",
+    tables: [
+      "bot_experiences",
+      "bot_experience_updates",
+      "bot_experience_evidence",
+      "group_concepts",
+    ],
+  },
+  {
+    label: "检索与修订（投影非独立记忆）",
+    tables: ["knowledge_records", "knowledge_revisions", "knowledge_embeddings"],
+  },
+  { label: "迁移审计档案（不参与召回）", tables: ["knowledge_legacy_archive"] },
+  { label: "日记与观察", tables: groups.diary! },
+  {
+    label: "运行上下文（非长期记忆）",
+    tables: [
+      "runtime_events",
+      "runtime_turns",
+      "runtime_group",
+      "runtime_compactions",
+      "group_messages",
+    ],
+  },
+];
+const viewColumns: Record<string, string[]> = {
+  knowledge: ["kind", "title", "summary", "status", "version", "updated_at"],
+  experiences: [
+    "title",
+    "currentState",
+    "category",
+    "lifecycle",
+    "validity",
+    "version",
+    "updated_at",
+  ],
+  concepts: ["title", "scope", "summary", "status", "version", "updated_at"],
+  archives: ["title", "destination", "target_id", "reason", "version", "migrated_at"],
+  rules: ["content", "setting_key", "operation", "category", "status", "created_at"],
+};
+const viewTitles: Record<string, string> = {
+  users: "用户查看器",
+  memories: "用户记忆",
+  experiences: "猫的自身经历",
+  concepts: "群内概念",
+  knowledge: "记忆检索投影（兼容入口）",
+  archives: "旧事件迁移档案",
+  rules: "授权设定",
+  diary: "日记与观察",
+};
+const viewDescriptions: Record<string, string> = {
+  experiences:
+    "只保存猫自身需要持续接续的背景。生命周期与有效性独立，完成不等于遗忘；编辑经校验后同步结构化经历与检索投影。",
+  concepts: "有适用语境的群内定义，不是用户事实，也不提供设定授权。",
+  rules: "管理员授权的设定补充与覆盖。经历和历史设定请求不会自动生效，安全与权限边界不可覆盖。",
+  diary: "观察、生成正文与发布记录分开保存；修改档案不会自动补发。",
+  archives:
+    "v7 原文与修订的只读迁移审计。设定待审核不等于已批准，观察归档不补发日记；本档案不参与召回。",
+};
+function displayValue(row: Record<string, unknown>, name: string) {
+  return row[name] ?? documentOf(row)?.[name];
+}
 const templates: Record<string, Record<string, unknown>> = {
   users: { uid: "", nickname: "", timezone: "Asia/Shanghai" },
   user_memory_records: {
@@ -233,7 +298,8 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
     setSelected(undefined);
     navigate(`/database?${query}`);
   };
-  const business = ["users", "memories", "knowledge"].includes(group ?? "");
+  const knowledgeView = ["knowledge", "experiences", "concepts"].includes(group ?? "");
+  const business = ["users", "memories", ...Object.keys(viewColumns)].includes(group ?? "");
   const directory = useQuery({
     queryKey: ["rows", "user-directory"],
     enabled: true,
@@ -282,12 +348,22 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
     direction,
     field,
     ...(business && uid ? { uid } : {}),
-    ...(group === "knowledge"
+    ...(knowledgeView
       ? {
-          kind: params.get("kind") ?? "",
+          kind:
+            group === "experiences"
+              ? "event"
+              : group === "concepts"
+                ? "concept"
+                : (params.get("kind") ?? ""),
           status: params.get("status") ?? "",
+          ...(group === "experiences"
+            ? { lifecycle: params.get("lifecycle") ?? "", validity: params.get("validity") ?? "" }
+            : {}),
         }
       : {}),
+    ...(group === "archives" ? { destination: params.get("destination") ?? "" } : {}),
+    ...(group === "rules" ? { status: params.get("status") ?? "" } : {}),
   });
   const data = useQuery({
     queryKey: ["rows", query.toString()],
@@ -305,7 +381,24 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
             ? {}
             : !row && table!.name === "user_memory_records" && uid
               ? { ...templates.user_memory_records, uid }
-              : draftFor(table!.name, row?.data),
+              : !row && group === "experiences"
+                ? {
+                    ...templates.knowledge_records,
+                    kind: "event",
+                    category: "roleplay",
+                    subjectUid: "bot",
+                    retentionReason: "",
+                    currentState: null,
+                    continuityNotes: null,
+                    validity: "valid",
+                    updateType: "established",
+                    supersedesUpdateId: null,
+                    participants: [],
+                    startedAt: null,
+                    progress: "",
+                    resolution: null,
+                  }
+                : draftFor(table!.name, row?.data),
         ),
       );
       setEditing({ action, row });
@@ -347,18 +440,11 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
           <div>
             <Typography.Text type="secondary">DATA EXPLORER</Typography.Text>
             <Typography.Title level={2}>
-              {group
-                ? {
-                    users: "用户查看器",
-                    memories: "记忆查看器",
-                    diary: "日记档案",
-                    knowledge: "事件与概念",
-                    rules: "长期规则",
-                  }[group]
-                : "数据库浏览器"}
+              {group ? viewTitles[group] : "数据库浏览器"}
             </Typography.Title>
             <Typography.Text type="secondary">
-              业务数据安全编辑，内部运行表只读。点击记录查看详情与关联。
+              {viewDescriptions[group ?? ""] ??
+                "业务数据安全编辑，内部运行表只读。点击记录查看详情与关联。"}
             </Typography.Text>
           </div>
           <Button
@@ -379,15 +465,42 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
       <Card>
         <Space wrap className={styles.toolbar}>
           {!business && (
-            <Select
+            <Select<string>
               aria-label="数据表"
               style={{ minWidth: 240 }}
               value={table?.name}
               showSearch
-              options={available.map((item) => ({
-                value: item.name,
-                label: `${names[item.name] ?? item.name} · ${item.count}`,
-              }))}
+              options={
+                group
+                  ? available.map((item) => ({
+                      value: item.name,
+                      label: `${names[item.name] ?? item.name} · ${item.count}`,
+                    }))
+                  : [
+                      ...tableCategories,
+                      {
+                        label: "其他系统表",
+                        tables: available
+                          .filter(
+                            (item) =>
+                              !tableCategories.some((category) =>
+                                category.tables.includes(item.name),
+                              ),
+                          )
+                          .map((item) => item.name),
+                      },
+                    ]
+                      .map((category) => ({
+                        label: category.label,
+                        options: available
+                          .filter((item) => category.tables.includes(item.name))
+                          .map((item) => ({
+                            value: item.name,
+                            label: `${names[item.name] ?? item.name} · ${item.count}`,
+                          })),
+                      }))
+                      .filter((category) => category.options.length)
+              }
               onChange={(name) => {
                 setParams({ table: name });
                 setPage(1);
@@ -450,6 +563,58 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                   setPage(1);
                 }}
               />
+            </>
+          )}
+          {["experiences", "concepts", "archives", "rules"].includes(group ?? "") && (
+            <>
+              {(group === "experiences"
+                ? [
+                    {
+                      field: "lifecycle",
+                      label: "经历生命周期",
+                      values: ["ongoing", "completed", "cancelled"],
+                    },
+                    {
+                      field: "validity",
+                      label: "经历有效性",
+                      values: ["valid", "disputed", "retracted"],
+                    },
+                  ]
+                : group === "archives"
+                  ? [
+                      {
+                        field: "destination",
+                        label: "迁移去向",
+                        values: ["experience", "user_memory", "setting_review", "diary_archive"],
+                      },
+                    ]
+                  : [
+                      {
+                        field: "status",
+                        label: group === "rules" ? "设定审批状态" : "概念状态",
+                        values:
+                          group === "rules"
+                            ? ["pending", "active", "rejected", "retracted"]
+                            : ["active", "retracted"],
+                      },
+                    ]
+              ).map(({ field, label, values }) => (
+                <Select
+                  key={field}
+                  aria-label={label}
+                  value={params.get(field) ?? ""}
+                  style={{ minWidth: 160 }}
+                  options={[
+                    { value: "", label: `全部${label}` },
+                    ...values.map((value) => ({ value, label: human(value) })),
+                  ]}
+                  onChange={(value) => {
+                    setParams({ ...Object.fromEntries(params), [field]: value });
+                    setPage(1);
+                    setSelected(undefined);
+                  }}
+                />
+              ))}
             </>
           )}
           <Input.Search
@@ -594,9 +759,9 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                 ),
               },
               ...(business
-                ? (group === "knowledge"
-                    ? ["kind", "title", "summary", "status", "version", "updated_at"]
-                    : group === "users"
+                ? (
+                    viewColumns[group ?? ""] ??
+                    (group === "users"
                       ? ["nickname", "uid", "timezone"]
                       : [
                           "subject_uid",
@@ -606,7 +771,7 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                           "confidence",
                           "status",
                           "recorded_at",
-                        ]
+                        ])
                   ).map((name) => ({
                     title: labels[name] ?? name,
                     key: name,
@@ -620,16 +785,22 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                         : null,
                     width: name === "content" || name === "summary" ? 320 : 180,
                     render: (_: unknown, row: DataRow) => {
-                      const value =
-                        group === "knowledge" && ["title", "summary"].includes(name)
-                          ? documentOf(row.data)?.[name]
-                          : row.data[name];
+                      const value = displayValue(row.data, name);
                       return name === "subject_uid"
                         ? userLink(String(value))
                         : name.endsWith("_at")
                           ? stamp(value)
                           : cell(
-                              ["kind", "confidence", "status"].includes(name)
+                              [
+                                "kind",
+                                "confidence",
+                                "status",
+                                "category",
+                                "lifecycle",
+                                "validity",
+                                "destination",
+                                "operation",
+                              ].includes(name)
                                 ? human(value)
                                 : (value ?? "未设置"),
                             );
@@ -685,7 +856,7 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
       >
         {business && selected ? (
           <>
-            {group === "knowledge" ? (
+            {knowledgeView ? (
               <>
                 {documentOf(selected.data) ? (
                   <ReadableFields value={documentOf(selected.data)!} userName={userLink} />
@@ -695,6 +866,27 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
                 <KnowledgeRelated
                   id={String(selected.data.id)}
                   version={selected.data.version}
+                  kind={selected.data.kind}
+                  userName={userLink}
+                />
+              </>
+            ) : group === "archives" ? (
+              <>
+                <ReadableFields
+                  value={Object.fromEntries(
+                    Object.entries(selected.data).filter(
+                      ([key]) => !["document_json", "revisions_json"].includes(key),
+                    ),
+                  )}
+                  userName={userLink}
+                />
+                <Typography.Title level={5}>迁移前原文</Typography.Title>
+                <ReadableFields
+                  value={documentOf(selected.data) ?? { error: "原文格式异常" }}
+                  userName={userLink}
+                />
+                <ReadableFields
+                  value={{ revisions_json: selected.data.revisions_json }}
                   userName={userLink}
                 />
               </>
@@ -784,7 +976,7 @@ export function DataBrowser({ group, ownerUid }: { group?: string; ownerUid?: st
           title="此操作会修改生产数据"
           description={
             table?.name === "knowledge_records"
-              ? "事件/概念保留直接消息证据与版本校验。编辑 evidence 必须引用真实 runtime_events ID 和原话，不能伪造来源。删除会撤销而非物理删行。"
+              ? "自身经历/概念保留直接消息证据与版本校验，修改同事务同步结构化记录与检索投影。编辑 evidence 必须引用真实 runtime_events ID 和原话，不能伪造来源。删除会撤销而非物理删行。"
               : table?.name === "users"
                 ? "删除用户会级联删除其记忆；历史群消息仍保留。UID 不可修改。"
                 : table?.name === "diary"

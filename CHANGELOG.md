@@ -2,7 +2,26 @@
 
 ## [Unreleased]
 
-## [1.5.0] — Unreleased
+## [1.5.1] — 2026-12-12
+
+### Changed
+
+- Reorganize administration into memory/content, internal data and operations. Give bot experiences, group concepts, authorized settings and legacy migration archives dedicated pages; keep `/knowledge` as a compatibility route.
+- Show experience lifecycle and validity independently, with server-side filters, readable structured details and read-only links to milestones, evidence and retrieval projections. Completed experiences are not treated as invalid.
+- Group raw database tables by their v8 role, preserve validated business edits and provide matching desktop tables, mobile cards and a scrollable sidebar.
+
+### Fixed
+
+- Select `knowledge_records` explicitly for experience/concept business pages instead of accidentally selecting the alphabetically first internal experience table and displaying empty titles.
+- Display authorized settings' real creation timestamp and support server-side sorting and status filtering; do not request the nonexistent `updated_at` field.
+
+### Upgrade and verification
+
+- Align bot and admin package versions at 1.5.1. SQLite remains v8; an already migrated installation must not repeat v7 redistribution. Deploy both bot and admin because filtering also changes the server.
+- Desktop/mobile category regressions cover the internal-table selection bug and setting timestamps/sorting. Existing large frontend bundle warnings and outstanding real-login/model/voice acceptance are not resolved by this release.
+- Follow the [1.5.1 deployment runbook](docs/release-1.5.1.zh-CN.md); final CI, image scans and production health are recorded with the release commit/PR, not inferred from this entry.
+
+## [1.5.0] — 2026-12-12 (main deployment)
 
 ### Added
 
@@ -27,7 +46,7 @@
 
 - **Database migration required: v7 → v8.** Startup schema migration archives old events; explicit redistribution is a separate step. Stop bot/admin writes, refresh private exports and backups, and validate the manifest before applying. Old v7 binaries cannot open v8; an image-only downgrade is not a rollback.
 - User-memory budgets, diary publication semantics and offline CodeAct boundaries are unchanged. Rebuild bot/admin only; preserve shared services. See the [v8 migration guide](docs/memory-v8.zh-CN.md) and [1.5.0 release runbook](docs/release-1.5.0.zh-CN.md).
-- This entry describes the unreleased candidate, not a completed production migration. Record final CI, security scans, real-model acceptance and deployment evidence in the PR/Release.
+- Deployed from main commit `ca0b9e8e15053ea5d213619c9368318669f966b6` after PR #32, passing CI and production v8 redistribution/integrity checks. No 1.5.0 tag or GitHub Release was created and package versions still read 1.4.0 at that deployment. [Deployment evidence](https://github.com/yinyanfr/nyarbot/pull/32#issuecomment-7649506856); real-model/login/voice acceptance remains separate.
 
 ## [1.4.0] — 2026-12-12
 

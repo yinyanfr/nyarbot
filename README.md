@@ -4,7 +4,7 @@
 
 一只住在 Telegram 群聊里的傲娇高中生猫娘 AI。
 
-[![Release](https://img.shields.io/badge/release-1.4.0-8b5cf6?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-1.5.1-8b5cf6?style=flat-square)](CHANGELOG.md)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](docs/development.zh-CN.md#前置条件)
 [![TypeScript](https://img.shields.io/badge/typescript-ESM-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Telegram](https://img.shields.io/badge/telegram-bot-26a5e4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
@@ -181,7 +181,7 @@ docker compose logs -f nyarbot
 
 ### 自身经历、概念与授权设定
 
-> 1.5.0 候选使用 SQLite v8；本地验证和快照预演不等于已发布或已切换生产。
+> 1.5.x 使用 SQLite v8；现有生产已完成 v8 重分类，升级 1.5.1 不重复迁移。旧 v7 安装仍须先按迁移指南停写、备份及核验；版本徽章不是部署成功凭证。
 
 - 自身经历保存压缩后仍需要接续的猫的背景、承诺与持续话题；同一经历更新阶段，区分剧情／现实、生命周期／有效性。群友近况仍归用户记忆，普通观察适合时写日记。
 - 已接受经历与阶段不因结束、沉默、180 天或旧 20 条容量淘汰。当前提示最多 8 条／1200 字符，不是存储上限；达到写入保护线时拒绝写入，不静默删历史。
@@ -267,8 +267,8 @@ English docs:
 
 ## Release Notes
 
-- 下一版本：[`1.5.0（未发布）`](CHANGELOG.md)，区分授权设定、自身经历、用户事实与日记观察；增加 v8 重分类工具，修复推文读取失败降级。见 [1.5.0 发布与回滚](docs/release-1.5.0.zh-CN.md)。
-- 最近已发布版本仍为 1.4.0；页首 release 徽章不代表 1.5.0 已上线。最终 CI、扫描、生产迁移及真实模型验收另记 PR／Release。
+- 当前版本：[`1.5.1`](CHANGELOG.md)，后台按 v8 数据边界分栏，独立展示自身经历、群内概念、授权设定与迁移档案，修复经历误选内部表和设定时间列。部署与回滚见 [1.5.1 指南](docs/release-1.5.1.zh-CN.md)。
+- 记忆 v8 已通过 [PR #32](https://github.com/yinyanfr/nyarbot/pull/32) 合并并部署；当时未创建 1.5.0 tag／Release。最终 CI、扫描、部署结果及未完成的真实模型／登录／语音验收以对应 PR／部署记录为准。
 - 本次升级重建机器人与管理网站，先停写并迁移 v7 → v8；保留 Engine、broker、worker 与共享服务，不改变 CodeAct 禁网及附件预算。[部署与安全边界](docs/long-memory-codeact.zh-CN.md) · [教学：安全管理面](https://yinyanfr.github.io/nyarbot/admin-web/)
 
 ## Disclaimer
