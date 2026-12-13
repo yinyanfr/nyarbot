@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import { APICallError, RetryError, generateText, type LanguageModel } from "ai";
+import {
+  APICallError,
+  RetryError,
+  ToolChoiceViolationError,
+  generateText,
+  type LanguageModel,
+} from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { VideoReadError } from "./video.js";
 import type { UserMemory } from "./user-memory.js";
@@ -925,6 +931,132 @@ describe("classification and lightweight generators", () => {
 });
 
 describe("main turn architecture", () => {
+  test("program executes mandatory recall when the real SDK rejects the model's attempted answer", async () => {
+    for (const proactive of [false, true]) {
+      let step = 0;
+      let reads = 0;
+      const model = new MockLanguageModelV3({
+        doGenerate: async (options) => {
+          const currentStep = step++;
+          if (currentStep === 0) {
+            assert.deepEqual(options.toolChoice, { type: "tool", toolName: "recallMemory" });
+          } else {
+            assert.equal(reads, 1);
+            assert.notEqual(options.toolChoice?.type, "tool");
+            assert.match(JSON.stringify(options.prompt), /检索到的往事/);
+            assert.doesNotMatch(JSON.stringify(options.prompt), /绕过召回的回答/);
+          }
+          return {
+            content:
+              currentStep < 2
+                ? [
+                    {
+                      type: "tool-call" as const,
+                      toolCallId: `call-${currentStep}`,
+                      toolName: "send_message",
+                      input: JSON.stringify({
+                        text: currentStep === 0 ? "绕过召回的回答" : "根据检索结果回复",
+                      }),
+                    },
+                  ]
+                : [{ type: "text" as const, text: "" }],
+            finishReason: {
+              unified: currentStep < 2 ? ("tool-calls" as const) : ("stop" as const),
+              raw: undefined,
+            },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+              outputTokens: { total: 10, text: 10, reasoning: undefined },
+            },
+            warnings: [],
+          };
+        },
+      });
+      const base = scripted([]).dependencies;
+      const reply = await turn(
+        {
+          ...base,
+          generateText,
+          models: { replyDeepseekFlash: model },
+          recallUserMemories: async (uid) => {
+            assert.equal(proactive, false);
+            assert.equal(uid, user.uid);
+            reads++;
+            return [memory("检索到的往事")];
+          },
+          knowledge: {
+            ...base.knowledge!,
+            searchKnowledge: async (input) => {
+              assert.equal(proactive, true);
+              assert.equal(input.kind, "event");
+              assert.equal(input.activeOnly, false);
+              reads++;
+              return [{ type: "bot_experience", summary: "检索到的往事", lifecycle: "completed" }];
+            },
+          },
+        },
+        proactive
+          ? {
+              userContext: { uid: "proactive", nickname: "", memories: [] },
+              userMessage: "（主动性回复）猫吃完晚饭记得回学校上晚自习",
+              allowPersistentTools: false,
+            }
+          : {
+              userMessage: "你还记得我喜欢喝什么吗？",
+              wasMentioned: true,
+            },
+      );
+      assert.equal(step, 3);
+      assert.equal(reads, 1);
+      assert.equal(reply.action, "send");
+      if (reply.action !== "send") assert.fail("expected reply");
+      assert.deepEqual(reply.messages, ["根据检索结果回复"]);
+      assert.deepEqual(reply.toolCallNames, ["recallMemory", "send_message"]);
+      assert.equal(reply.metrics?.toolCalls[0]?.name, "recallMemory");
+    }
+  });
+
+  test("mandatory recall recovery is bounded and does not swallow unrelated errors", async () => {
+    const violation = new ToolChoiceViolationError({
+      toolChoice: { type: "tool", toolName: "recallMemory" },
+      finishReason: "stop",
+      provider: "test",
+      modelId: "test",
+      content: [],
+    });
+    const fake = scripted([
+      () => {
+        throw violation;
+      },
+      () => {
+        throw violation;
+      },
+    ]);
+    let reads = 0;
+    fake.dependencies.recallUserMemories = async () => {
+      reads++;
+      return [];
+    };
+    await assert.rejects(
+      turn(fake.dependencies, { userMessage: "你还记得我喜欢喝什么吗？", wasMentioned: true }),
+      (err) => err === violation,
+    );
+    assert.equal(reads, 1);
+    assert.equal(fake.calls.length, 2);
+
+    const unrelated = new Error("network down");
+    const other = scripted([
+      () => {
+        throw unrelated;
+      },
+    ]);
+    await assert.rejects(
+      turn(other.dependencies, { userMessage: "你以前上过高中吗？" }),
+      (err) => err === unrelated,
+    );
+    assert.equal(other.calls.length, 1);
+  });
+
   test("real SDK loop feeds recall results into the next model step before the reply", async () => {
     let step = 0;
     const model = new MockLanguageModelV3({
