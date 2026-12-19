@@ -77,6 +77,7 @@ import {
 } from "../libs/voice.js";
 import {
   confirmRuleFollowup,
+  saveExplicitRuleRequest,
   RULE_CONFIRMATION,
   notifyActiveRule,
   notifyRuleCandidate,
@@ -863,6 +864,30 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
       }
       const replyTo = ctx.msg?.reply_to_message;
       const current = ctx.msg;
+      if (current?.from && !current.sender_chat && !isForwardedMessage(current)) {
+        const answer = await saveExplicitRuleRequest(
+          ctx.api,
+          {
+            uid: String(current.from.id),
+            chatId: String(current.chat.id),
+            messageId: current.message_id,
+            text: current.text ?? current.caption ?? "",
+          },
+          ctx.me.username,
+          abortSignal,
+        );
+        if (answer !== null) {
+          await dependencies.replyAndTrack(
+            ctx,
+            answer,
+            replyToMessageId,
+            false,
+            "normal",
+            abortSignal,
+          );
+          return;
+        }
+      }
       if (
         current?.from &&
         String(current.from.id) === config.tgAdminUid &&

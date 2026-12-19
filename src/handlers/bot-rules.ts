@@ -13,10 +13,61 @@ import {
   retractBotRule,
   proposeBotRule,
   type BotRule,
+  type RuleSource,
 } from "../services/bot-rules.js";
 
 export const RULE_CONFIRMATION =
   /^(?:请)?(?:加入|写入|存入|保存到)(?:猫的|你的)?(?:长期|长久)(?:记忆|规则)[。！!]*$/u;
+
+/** Only call with the authenticated, non-forwarded current Telegram message. */
+export async function saveExplicitRuleRequest(
+  api: Api,
+  source: RuleSource,
+  botUsername: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (source.uid !== config.tgAdminUid) return null;
+  let text = source.text.trim();
+  const mention = /^@(\w+)\s+/u.exec(text);
+  if (mention) {
+    if (mention[1]?.toLowerCase() !== botUsername.toLowerCase()) return null;
+    text = text.slice(mention[0].length);
+  }
+  const request =
+    /^(?:请)?(?:加入|写入|存入|保存到)(?:猫的|你的)?(规则|长期规则|长久规则|长期记忆|长久记忆)[，,:：\s]+([\s\S]+)$/u.exec(
+      text,
+    );
+  if (!request) return null;
+  const content = request[2]!.trim();
+  const persona =
+    /^(?:猫猫?|你|机器人)(?:的)?(?:主人|身份|名字|自称|称呼|口癖|人设|角色|设定)/u.test(content);
+  const behavior = /^(?:猫猫?|你)[，, ]*(?:以后|今后)?(?:不要|别再|不许|禁止|请勿)/u.test(content);
+  // Ordinary user facts and bot experiences must not become authorized settings.
+  if (request[1]!.endsWith("记忆") && !persona && !behavior) return null;
+  signal?.throwIfAborted();
+  let rule: BotRule;
+  try {
+    const ownerIsSpeaker = /^(?:猫|你)的主人是我[。！!]*$/u.test(content);
+    rule = proposeBotRule(source, {
+      content: ownerIsSpeaker ? `猫的主人是 Telegram 用户 ${source.uid}。` : content,
+      quote: content,
+      reason: "管理员在当前消息明确要求保存长期规则或角色设定",
+      category: persona ? "persona" : "general",
+      ...(ownerIsSpeaker ? { key: "persona.owner", operation: "override" as const } : {}),
+    });
+  } catch (err) {
+    return `长期规则未保存：${err instanceof Error ? err.message : "保存失败"}。`;
+  }
+  try {
+    await notifyActiveRule(api, rule, signal);
+  } catch (err) {
+    signal?.throwIfAborted();
+    logger.warn({ err, ruleId: rule.id }, "explicit rule notification failed");
+    return "长期规则已保存并生效，但管理员私聊通知失败；可用 /longmemory 查看和撤销。";
+  }
+  signal?.throwIfAborted();
+  return "长期规则已保存并生效，可用 /longmemory 查看和撤销。";
+}
 
 /** Resolve a short confirmation only against the immediately preceding direct exchange. */
 export async function confirmRuleFollowup(

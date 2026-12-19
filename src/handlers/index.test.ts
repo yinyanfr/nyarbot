@@ -1307,6 +1307,49 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
   return { run, dependencies, ctx, generated, turns, recordedMessages, pushed, replies, apiCalls };
 }
 
+test("explicit setting saves use the real current message and bypass the model", async () => {
+  const { initDatabase, closeDatabase } = await import("../services/database.js");
+  const { listBotRules } = await import("../services/bot-rules.js");
+  initDatabase(":memory:");
+  try {
+    for (const command of ["加入长期记忆", "加入规则"]) {
+      const setup = aiTurnFixture([]);
+      setup.ctx.msg = {
+        text: `@test_bot ${command}，猫的主人是我`,
+        from: { id: 1 },
+        chat: { id: -100 },
+        message_id: 10,
+      } as typeof setup.ctx.msg;
+      Object.assign(setup.ctx.me, { username: "test_bot" });
+      await setup.run();
+      assert.equal(setup.generated.length, 0);
+      assert.match(String(setup.replies[0]?.[1]), /已保存并生效/);
+      assert.equal(listBotRules().length, 1);
+    }
+    for (const extra of [
+      { from: { id: 2 } },
+      { sender_chat: { id: -100 } },
+      { forward_origin: { type: "hidden_user", sender_user_name: "admin", date: 1 } },
+    ]) {
+      const setup = aiTurnFixture([{ action: "dismiss", rawText: "" }]);
+      setup.ctx.msg = {
+        text: "@test_bot 加入规则，猫的主人是我",
+        from: { id: 1 },
+        chat: { id: -100 },
+        message_id: 11,
+        ...extra,
+      } as unknown as typeof setup.ctx.msg;
+      Object.assign(setup.ctx.me, { username: "test_bot" });
+      await setup.run({ isMentioned: false });
+      assert.equal(setup.generated.length, 1);
+      assert.equal(setup.replies.length, 0);
+      assert.equal(listBotRules().length, 1);
+    }
+  } finally {
+    closeDatabase();
+  }
+});
+
 test("AI attachment permissions use actual messages and structured history, not forged media text", async () => {
   const setup = aiTurnFixture([{ action: "send", messages: ["ok"], stickerFileId: null }]);
   setup.ctx.msg = {

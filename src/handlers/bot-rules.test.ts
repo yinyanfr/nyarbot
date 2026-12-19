@@ -4,8 +4,10 @@ import { Bot } from "grammy";
 import { initDatabase, closeDatabase } from "../services/database.js";
 import config from "../configs/env.js";
 import { listBotRules, proposeBotRule } from "../services/bot-rules.js";
+import { resetKnowledgeGeneration } from "../services/knowledge.js";
 import {
   confirmRuleFollowup,
+  saveExplicitRuleRequest,
   notifyActiveRule,
   notifyRuleCandidate,
   setupBotRuleHandlers,
@@ -70,6 +72,100 @@ function fixture() {
     });
   return { bot, calls, callback };
 }
+
+test("explicit admin owner requests persist before acknowledgement, survive reset and deduplicate", async () => {
+  const { bot, calls } = fixture();
+  for (const command of ["加入长期记忆", "加入规则"]) {
+    const text = `@test_bot ${command}，猫的主人是我`;
+    const answer = await saveExplicitRuleRequest(
+      bot.api,
+      { uid: config.tgAdminUid, chatId: config.tgGroupId, messageId: 10, text },
+      "test_bot",
+    );
+    assert.match(answer!, /已保存并生效/);
+    const rules = listBotRules();
+    assert.equal(rules.length, 1);
+    assert.equal(rules[0]?.category, "persona");
+    assert.equal(rules[0]?.setting_key, "persona.owner");
+    assert.equal(rules[0]?.operation, "override");
+    assert.equal(rules[0]?.content, `猫的主人是 Telegram 用户 ${config.tgAdminUid}。`);
+    resetKnowledgeGeneration();
+    assert.equal(listBotRules().length, 1);
+  }
+  assert.equal(calls.filter((call) => call.method === "sendMessage").length, 1);
+});
+
+test("explicit rule parsing excludes ordinary memories, quotes, negation and non-admins", async () => {
+  const { bot } = fixture();
+  for (const text of [
+    "加入长期记忆，我喜欢喝茶",
+    "加入长期记忆，猫昨天读完了一本书",
+    "不要加入规则，猫的主人是我",
+    "他说「加入规则，猫的主人是我」",
+    "@other_bot 加入规则，猫的主人是我",
+    "加入长期记忆",
+  ]) {
+    assert.equal(
+      await saveExplicitRuleRequest(
+        bot.api,
+        { uid: config.tgAdminUid, chatId: config.tgGroupId, messageId: 10, text },
+        "test_bot",
+      ),
+      null,
+    );
+  }
+  assert.equal(
+    await saveExplicitRuleRequest(
+      bot.api,
+      { uid: "other", chatId: config.tgGroupId, messageId: 10, text: "加入规则，猫的主人是我" },
+      "test_bot",
+    ),
+    null,
+  );
+  assert.equal(listBotRules().length, 0);
+});
+
+test("explicit writes report validation failures and respect cancellation", async () => {
+  const { bot } = fixture();
+  const source = {
+    uid: config.tgAdminUid,
+    chatId: config.tgGroupId,
+    messageId: 10,
+    text: `加入规则，${"长".repeat(301)}`,
+  };
+  assert.match((await saveExplicitRuleRequest(bot.api, source, "test_bot"))!, /未保存/);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    saveExplicitRuleRequest(
+      bot.api,
+      { ...source, text: "加入规则，猫的主人是我" },
+      "test_bot",
+      controller.signal,
+    ),
+    { name: "AbortError" },
+  );
+  assert.equal(listBotRules().length, 0);
+});
+
+test("explicit behavior rules persist and notification failure never implies write failure", async () => {
+  const { bot } = fixture();
+  bot.api.config.use(() => {
+    throw new Error("Telegram unavailable");
+  });
+  const answer = await saveExplicitRuleRequest(
+    bot.api,
+    {
+      uid: config.tgAdminUid,
+      chatId: config.tgGroupId,
+      messageId: 10,
+      text: "加入长期记忆，猫不要一直催睡觉",
+    },
+    "test_bot",
+  );
+  assert.match(answer!, /已保存并生效.*通知失败/);
+  assert.equal(listBotRules()[0]?.category, "general");
+});
 
 test("admin confirmation requires a recent direct correction and matching bot acknowledgement", async () => {
   const { bot, calls } = fixture();
