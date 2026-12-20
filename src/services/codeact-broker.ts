@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import {
+  CODEACT_COMMAND_TIMEOUT_MS,
+  CODEACT_REQUEST_TIMEOUT_MS,
+  CODEACT_SESSION_TTL_MS,
   TELEGRAM_FILE_MAX_BYTES,
   TELEGRAM_FILES_MAX_BYTES,
   TELEGRAM_FILES_MAX_COUNT,
@@ -40,7 +43,7 @@ export function sandboxArgs(id: string): string[] {
     "--env=OMP_NUM_THREADS=1",
     SANDBOX_IMAGE,
     "sleep",
-    "180",
+    String(CODEACT_SESSION_TTL_MS / 1000),
   ];
 }
 
@@ -138,7 +141,7 @@ export function createCodeActBroker(run = runDocker) {
       const id = randomUUID();
       const timer = setTimeout(() => {
         void destroy(id).catch(() => undefined);
-      }, 180_000);
+      }, CODEACT_SESSION_TTL_MS);
       sessions.set(id, {
         busy: true,
         timer,
@@ -222,7 +225,7 @@ export function createCodeActBroker(run = runDocker) {
             ]
           : ["exec", "-i", `nyarbot-codeact-${id}`, "sh", "-s"],
         importing ? data : String(body.command),
-        25_000,
+        importing ? 25_000 : CODEACT_COMMAND_TIMEOUT_MS,
       );
       const state = await run(
         ["inspect", "--format={{.State.Running}}", `nyarbot-codeact-${id}`],
@@ -270,7 +273,7 @@ export function createCodeActBroker(run = runDocker) {
         .end(JSON.stringify({ error: err instanceof Error ? err.message : "沙盒失败" }));
     }
   });
-  server.requestTimeout = 40_000;
+  server.requestTimeout = CODEACT_REQUEST_TIMEOUT_MS + 5_000;
   server.headersTimeout = 5_000;
   server.maxConnections = 16;
   server.keepAliveTimeout = 1_000;
