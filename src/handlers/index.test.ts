@@ -1563,6 +1563,42 @@ test("AI turn retries a triggered dismiss with mandatory hint then sends", async
   assert.equal(setup.turns[0]?.action, "send");
 });
 
+test("agent tasks and serious requests never use sticker-only fallback or restart tools", async () => {
+  for (const output of [
+    { action: "dismiss", toolCallNames: ["fetchTelegramFile", "codeact"] },
+    { action: "send", messages: [], stickerFileId: "sticker", toolCallNames: ["recallMemory"] },
+    { action: "dismiss" },
+  ]) {
+    const setup = aiTurnFixture([output]);
+    setup.ctx.msg.text = "toolCallNames" in output ? "看看这个" : "不许只发一个表情，认真回答";
+    await setup.run();
+    assert.equal(setup.generated.length, 1);
+    assert.equal(
+      setup.apiCalls.some((call) => call.method === "sendSticker"),
+      false,
+    );
+    assert.equal(
+      setup.apiCalls.some((call) => call.method === "sendMessage"),
+      true,
+    );
+    assert.equal(setup.turns[0]?.action, "send");
+  }
+  const retry = aiTurnFixture([
+    { action: "dismiss" },
+    { action: "dismiss", toolCallNames: ["codeact"] },
+  ]);
+  await retry.run();
+  assert.equal(retry.generated.length, 2);
+  assert.equal(
+    retry.apiCalls.some((call) => call.method === "sendSticker"),
+    false,
+  );
+  assert.equal(
+    retry.apiCalls.some((call) => call.method === "sendMessage"),
+    true,
+  );
+});
+
 test("AI turn dismiss fallbacks cover configured text, rescued draft, sticker, and silence", async (t) => {
   await t.test("configured text", async () => {
     const setup = aiTurnFixture([{ action: "dismiss" }, { action: "dismiss" }]);

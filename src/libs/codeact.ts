@@ -1,6 +1,10 @@
 import { request } from "node:http";
 import config from "../configs/env.js";
-import { TELEGRAM_FILE_MAX_BYTES } from "./codeact-limits.js";
+import {
+  CODEACT_MAX_CALLS,
+  CODEACT_REQUEST_TIMEOUT_MS,
+  TELEGRAM_FILE_MAX_BYTES,
+} from "./codeact-limits.js";
 
 export interface CodeActResult {
   exitCode: number;
@@ -22,7 +26,9 @@ export function createCodeActSession(socketPath = config.codeactSocketPath) {
           socketPath,
           path: "/",
           method: "POST",
-          signal: signal ?? AbortSignal.timeout(35_000),
+          signal: signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(CODEACT_REQUEST_TIMEOUT_MS)])
+            : AbortSignal.timeout(CODEACT_REQUEST_TIMEOUT_MS),
           headers: { "content-type": "application/json" },
         },
         (res) => {
@@ -72,7 +78,7 @@ export function createCodeActSession(socketPath = config.codeactSocketPath) {
     async execute(command: string, signal?: AbortSignal): Promise<CodeActResult> {
       signal?.throwIfAborted();
       if (closed || busy) throw new Error("沙盒已关闭或正在执行，请串行调用");
-      if (++calls > 4) throw new Error("本轮最多执行 4 次");
+      if (++calls > CODEACT_MAX_CALLS) throw new Error(`本轮最多执行 ${CODEACT_MAX_CALLS} 次`);
       return (await perform({ action: "execute", command }, signal)) as unknown as CodeActResult;
     },
     async importFile(bytes: Buffer, signal?: AbortSignal): Promise<string> {

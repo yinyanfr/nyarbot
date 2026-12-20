@@ -29,7 +29,7 @@ test("client reuses only its own session, bounds calls, and destroys through the
   const path = await client.importFile(Buffer.alloc(20 * 1024 * 1024));
   assert.match(path, /^\/work\/attachment-/);
   await assert.rejects(client.importFile(Buffer.alloc(20 * 1024 * 1024 + 1)), /20 MiB/);
-  for (let i = 0; i < 4; i++) assert.equal((await client.execute("echo 42")).stdout, "42");
+  for (let i = 0; i < 16; i++) assert.equal((await client.execute("echo 42")).stdout, "42");
   await assert.rejects(client.execute("echo extra"), /最多/);
   assert.equal(calls.filter((args) => args[0] === "run").length, 1);
   assert.ok(calls.some((args) => args.includes("/opt/python/bin/python")));

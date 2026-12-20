@@ -12,6 +12,7 @@ import { VideoReadError } from "./video.js";
 import type { UserMemory } from "./user-memory.js";
 import { MemoryBudgetExceededError } from "../services/user-memory.js";
 import { logger } from "./logger.js";
+import { INCOMPLETE_TASK_REPLY } from "./reply-policy.js";
 import {
   aiTestHelpers,
   classifyMessage,
@@ -279,7 +280,8 @@ test("same-step memory and knowledge reads roll back registered voice as well as
       voiceEnabled: true,
       voiceRequest: { repeatAllowed: true, requested: true },
     });
-    assert.equal(reply.action, "dismiss");
+    assert.equal(reply.action, "send");
+    assert.deepEqual(reply.action === "send" && reply.messages, [INCOMPLETE_TASK_REPLY]);
   }
 });
 
@@ -308,7 +310,8 @@ test("shared event directory and exact concepts are untrusted context; lookup pr
   ];
   fake.dependencies.knowledge!.searchKnowledge = async () => [{ summary: "主体是bot，不是大姐姐" }];
   const reply = await turn(fake.dependencies, { userMessage: "你忘啦，午自助写完了吗" });
-  assert.equal(reply.action, "dismiss");
+  assert.equal(reply.action, "send");
+  assert.deepEqual(reply.action === "send" && reply.messages, [INCOMPLETE_TASK_REPLY]);
 });
 
 test("bot autobiographical recall uses the unified bot target even without a current directory", async () => {
@@ -931,6 +934,255 @@ describe("classification and lightweight generators", () => {
 });
 
 describe("main turn architecture", () => {
+  test("real SDK gets twenty working steps and delivers using existing tool results before cleanup", async () => {
+    let step = 0;
+    let closed = 0;
+    const model = new MockLanguageModelV3({
+      doGenerate: async (options) => {
+        const final = step === 20;
+        if (final) {
+          assert.equal(closed, 0);
+          assert.match(JSON.stringify(options.prompt), /calculated-result-42/);
+          assert.deepEqual(options.toolChoice, { type: "tool", toolName: "send_message" });
+        }
+        return {
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: `step-${step++}`,
+              toolName: final ? "send_message" : "codeact",
+              input: JSON.stringify(
+                final ? { text: "计算结果是 42，以上述实际计算为依据。" } : { command: "echo 42" },
+              ),
+            },
+          ],
+          finishReason: { unified: "tool-calls", raw: undefined },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 10, text: 10, reasoning: undefined },
+          },
+          warnings: [],
+        };
+      },
+    });
+    const fake = scripted([]);
+    fake.dependencies.generateText = generateText;
+    fake.dependencies.models = { ...models, replyDeepseekFlash: model };
+    fake.dependencies.createCodeActSession = () => ({
+      importFile: async () => "/work/attachment-test",
+      execute: async () => ({
+        exitCode: 0,
+        stdout: "calculated-result-42",
+        stderr: "",
+        truncated: false,
+      }),
+      close: async () => {
+        closed++;
+      },
+    });
+    const reply = await turn(fake.dependencies, { allowRichContentTools: true });
+    assert.equal(step, 21);
+    assert.equal(closed, 1);
+    assert.equal(reply.action, "send");
+    assert.deepEqual(reply.action === "send" && reply.messages, [
+      "计算结果是 42，以上述实际计算为依据。",
+    ]);
+    assert.equal(reply.metrics?.inputTokens, 210);
+    assert.equal(reply.metrics?.outputTokens, 210);
+    assert.equal(reply.toolCallNames?.filter((name) => name === "codeact").length, 20);
+  });
+
+  test("serious sticker-only output gets a text delivery; failed delivery never falls back to a sticker alone", async () => {
+    for (const fail of [false, true]) {
+      const fake = scripted([
+        async (call) => {
+          await runTool(call, "sendSticker", { emoji: "ok" });
+          return result("", ["sendSticker"]);
+        },
+        async (call) => {
+          assert.deepEqual(call.toolChoice, { type: "tool", toolName: "send_message" });
+          if (fail) throw new Error("provider unavailable");
+          await runTool(call, "send_message", { text: "以下是具体的分析和依据。" });
+          return result("", ["send_message"]);
+        },
+      ]);
+      fake.dependencies.getStickerFileId = () => "sticker";
+      const reply = await turn(fake.dependencies, { userMessage: "不许只发一个表情，认真回答" });
+      assert.equal(reply.action, "send");
+      assert.deepEqual(reply.action === "send" && reply.messages, [
+        fail ? INCOMPLETE_TASK_REPLY : "以下是具体的分析和依据。",
+      ]);
+      assert.equal(fake.calls.length, 2);
+    }
+  });
+
+  test("an acknowledgement before research is not delivery, even when the SDK ends the loop early", async () => {
+    let step = 0;
+    let closed = false;
+    const model = new MockLanguageModelV3({
+      doGenerate: async (options) => {
+        const index = step++;
+        if (index === 3) {
+          assert.equal(closed, false);
+          assert.match(JSON.stringify(options.prompt), /actual-tool-evidence/);
+        }
+        return {
+          content:
+            index === 2
+              ? [{ type: "text", text: "内部草稿，并非交付" }]
+              : [
+                  {
+                    type: "tool-call",
+                    toolCallId: `early-${index}`,
+                    toolName: index === 1 ? "codeact" : "send_message",
+                    input: JSON.stringify(
+                      index === 1
+                        ? { command: "echo evidence" }
+                        : { text: index === 0 ? "我来看看" : "依据实际工具结果，结论如下。" },
+                    ),
+                  },
+                ],
+          finishReason: { unified: index === 2 ? "stop" : "tool-calls", raw: undefined },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 10, text: 10, reasoning: undefined },
+          },
+          warnings: [],
+        };
+      },
+    });
+    const fake = scripted([]);
+    fake.dependencies.generateText = generateText;
+    fake.dependencies.models = { ...models, replyDeepseekFlash: model };
+    fake.dependencies.createCodeActSession = () => ({
+      importFile: async () => "/work/attachment-test",
+      execute: async () => ({
+        exitCode: 0,
+        stdout: "actual-tool-evidence",
+        stderr: "",
+        truncated: false,
+      }),
+      close: async () => {
+        closed = true;
+      },
+    });
+    const reply = await turn(fake.dependencies, { allowRichContentTools: true });
+    assert.equal(step, 4);
+    assert.equal(closed, true);
+    assert.deepEqual(reply.action === "send" && reply.messages, [
+      "我来看看",
+      "依据实际工具结果，结论如下。",
+    ]);
+  });
+
+  test("failed prefetched search never restarts CodeAct after text recovery succeeds or fails", async () => {
+    for (const failDelivery of [false, true]) {
+      let step = 0;
+      let searches = 0;
+      let executions = 0;
+      let sessions = 0;
+      let closed = 0;
+      const answer = "计算结果为 42；联网搜索失败，无法确认最新资料。";
+      const model = new MockLanguageModelV3({
+        doGenerate: async (options) => {
+          const index = step++;
+          assert.ok(index < 3, "must not restart the model loop");
+          if (index === 2) {
+            assert.equal(closed, 0);
+            assert.match(JSON.stringify(options.prompt), /calculated-result-42/);
+            assert.match(JSON.stringify(options.prompt), /search-offline/);
+            assert.deepEqual(options.toolChoice, { type: "tool", toolName: "send_message" });
+            if (failDelivery) throw new Error("text recovery failed");
+          }
+          return {
+            content:
+              index === 1
+                ? [{ type: "text", text: "内部草稿" }]
+                : [
+                    {
+                      type: "tool-call",
+                      toolCallId: `failed-search-${index}`,
+                      toolName: index === 0 ? "codeact" : "send_message",
+                      input: JSON.stringify(
+                        index === 0 ? { command: "echo 42" } : { text: answer },
+                      ),
+                    },
+                  ],
+            finishReason: {
+              unified: index === 1 ? "stop" : "tool-calls",
+              raw: undefined,
+            },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+              outputTokens: { total: 10, text: 10, reasoning: undefined },
+            },
+            warnings: [],
+          };
+        },
+      });
+      const fake = scripted([]);
+      fake.dependencies.generateText = generateText;
+      fake.dependencies.models = { ...models, replyDeepseekFlash: model };
+      fake.dependencies.performWebSearch = async () => {
+        searches++;
+        return { ok: false, query: "最新资料", error: "search-offline", results: [] };
+      };
+      fake.dependencies.createCodeActSession = () => {
+        sessions++;
+        return {
+          importFile: async () => "/work/attachment-test",
+          execute: async () => {
+            executions++;
+            return {
+              exitCode: 0,
+              stdout: "calculated-result-42",
+              stderr: "",
+              truncated: false,
+            };
+          },
+          close: async () => {
+            closed++;
+          },
+        };
+      };
+      const reply = await turn(fake.dependencies, {
+        userMessage: "计算并查最新资料",
+        needsSearch: true,
+        allowRichContentTools: true,
+      });
+      assert.equal(step, 3);
+      assert.equal(searches, 1);
+      assert.equal(executions, 1);
+      assert.equal(sessions, 1);
+      assert.equal(closed, 1);
+      assert.deepEqual(reply.action === "send" && reply.messages, [
+        failDelivery ? INCOMPLETE_TASK_REPLY : answer,
+      ]);
+    }
+  });
+
+  test("successful prefetched search also requires text delivery without a model search call", async () => {
+    const fake = scripted([
+      () => result(),
+      async (call) => {
+        assert.match(JSON.stringify(call.messages), /prefetched_web_search/);
+        await runTool(call, "send_message", { text: "根据实际搜索结果，目前能确认这些信息。" });
+        return result("", ["send_message"]);
+      },
+    ]);
+    fake.dependencies.performWebSearch = async () => ({
+      ok: true,
+      query: "最新信息",
+      results: [{ title: "最新资料", url: "https://example.com", content: "已核实的内容" }],
+    });
+    const reply = await turn(fake.dependencies, {
+      userMessage: "查一下最新信息",
+      needsSearch: true,
+    });
+    assert.equal(reply.action, "send");
+    assert.equal(fake.calls.length, 2);
+  });
+
   test("program executes mandatory recall when the real SDK rejects the model's attempted answer", async () => {
     for (const proactive of [false, true]) {
       let step = 0;
@@ -1286,8 +1538,8 @@ describe("main turn architecture", () => {
 
   test("routes tiers, preserves stable tools, token limits and caller abort", async () => {
     for (const [tier, expectedModel, expectedTokens] of [
-      ["simple", models.replyDeepseekFlash, 200],
-      ["complex", models.replyDeepseekFlash, 500],
+      ["simple", models.replyDeepseekFlash, 2000],
+      ["complex", models.replyDeepseekFlash, 2000],
       ["tech", models.replyDeepseekFlash, undefined],
     ] as const) {
       const fake = scripted([() => result()]);

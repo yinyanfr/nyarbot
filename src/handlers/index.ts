@@ -41,6 +41,7 @@ import { generateDiaryForDate, retryAndPublishDiary } from "../libs/diary.js";
 import { generateWordcloudPreviewForDateWithRetry } from "../libs/wordcloud.js";
 import { formatTimestamp, todayDateStr, yesterdayDateStr } from "../libs/time.js";
 import { logger } from "../libs/logger.js";
+import { INCOMPLETE_TASK_REPLY, requiresTextReply } from "../libs/reply-policy.js";
 import type { User } from "../global.d.js";
 import type { BotContext, BotInfo } from "./context.js";
 import { MAX_BUFFER_TEXT, LOVE_REGEX, EIGHT_HOURS_MS } from "./constants.js";
@@ -1073,6 +1074,18 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
         ...(localRoute?.preferAdvisor ? { preferAdvisor: true } : {}),
       });
 
+      let needsTextDelivery =
+        needsSearch ||
+        requiresTextReply(
+          ctx.msg?.text ?? ctx.msg?.caption ?? "",
+          result.toolCallNames ?? result.metrics?.toolCalls.map((call) => call.name) ?? [],
+        );
+      if (needsTextDelivery && result.action === "send" && result.messages.length === 0) {
+        result = { ...result, messages: [INCOMPLETE_TASK_REPLY], stickerFileId: null };
+      }
+
+      // Agent delivery is completed inside generateAiTurn with its existing tool results.
+      // Never restart the task in a fresh sandbox just because it has no answer.
       // Retry on dismiss when the user explicitly triggered the bot.
       // tech tier: no retry, just send the fallback.
       // simple/complex tier: 1 retry, then fallback.
@@ -1082,12 +1095,14 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
         result.dismissReason !== "twitter_fetch_failed"
       ) {
         let retries = 0;
-        const maxRetries = getDismissRetryCount({
-          action: result.action,
-          tier,
-          triggered: isTriggered,
-          ...(result.dismissReason ? { dismissReason: result.dismissReason } : {}),
-        });
+        const maxRetries = needsTextDelivery
+          ? 0
+          : getDismissRetryCount({
+              action: result.action,
+              tier,
+              triggered: isTriggered,
+              ...(result.dismissReason ? { dismissReason: result.dismissReason } : {}),
+            });
 
         while (retries < maxRetries) {
           retries++;
@@ -1132,9 +1147,17 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             allowPersistentTools: localRoute?.allowPersistentTools ?? true,
             ...(localRoute?.preferAdvisor ? { preferAdvisor: true } : {}),
           });
+          needsTextDelivery ||= requiresTextReply(
+            "",
+            result.toolCallNames ?? result.metrics?.toolCalls.map((call) => call.name) ?? [],
+          );
+          if (needsTextDelivery && result.action === "send" && result.messages.length === 0) {
+            result = { ...result, messages: [INCOMPLETE_TASK_REPLY], stickerFileId: null };
+          }
 
           if (
             result.action === "send" ||
+            needsTextDelivery ||
             (result.action === "dismiss" && result.dismissReason === "twitter_fetch_failed")
           ) {
             break;
@@ -1151,7 +1174,21 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
             stickerFileId: null,
           };
 
-          if (dismissFallbackMessages?.length) {
+          if (needsTextDelivery) {
+            sentFallback = await sendAiMessages(
+              {
+                ctx,
+                chatId,
+                replyToMessageId,
+                messages: dismissFallbackMessages?.length
+                  ? dismissFallbackMessages
+                  : [INCOMPLETE_TASK_REPLY],
+                stickerFileId: null,
+                ...(abortSignal ? { signal: abortSignal } : {}),
+              },
+              dependencies,
+            );
+          } else if (dismissFallbackMessages?.length) {
             sentFallback = await sendAiMessages(
               {
                 ctx,

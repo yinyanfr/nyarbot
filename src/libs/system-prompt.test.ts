@@ -29,6 +29,23 @@ test("system and probe prompts contain stable persona and trust boundaries", () 
   assert.match(buildProbeSystemPrompt(), /<proactive_candidates_untrusted>/);
 });
 
+test("task quality takes priority over short-chat imitation throughout the prompts", () => {
+  const prompt = buildSystemPrompt();
+  assert.equal(prompt, buildSystemPrompt());
+  assert.match(prompt, /详实、专业/);
+  assert.match(prompt, /Agent 任务的交付/);
+  assert.match(prompt, /禁止只发贴图/);
+  assert.doesNotMatch(prompt, /10–30|抵制展开|不要总结、不要列点|不要写论文/);
+  const late = buildLateBindingPrompt({
+    wasMentioned: true,
+    wasRepliedTo: false,
+    recentBotMessages: ["长".repeat(100) + "。", "文".repeat(100) + "。"],
+    needsSearch: false,
+  });
+  assert.doesNotMatch(late, /试着缩短|试着去掉|中位数约 12 字/);
+  assert.match(late, /不要为了缩短/);
+});
+
 test("session context filters injection and XML-escapes untrusted fields", () => {
   const user: User = {
     uid: '7" onmouseover="x',

@@ -87,6 +87,7 @@ test("shutdown waits for in-flight creation before destroying and rejects new wo
 
 test("worker configuration is offline, gVisor-only, bounded and has no external mounts", () => {
   const args = sandboxArgs("test");
+  assert.deepEqual(args.slice(-2), ["sleep", "900"]);
   for (const required of [
     "--network=none",
     "--runtime=runsc",
@@ -99,6 +100,24 @@ test("worker configuration is offline, gVisor-only, bounded and has no external 
   ])
     assert.ok(args.includes(required));
   assert.ok(!args.some((arg) => /--volume|--mount|--privileged|docker.sock|\/app\/data/.test(arg)));
+});
+
+test("broker uses a 120-second command deadline while retaining the import deadline", async (t) => {
+  const deadlines: number[] = [];
+  const broker = createCodeActBroker(async (args, _input, timeoutMs) => {
+    if (args[0] === "exec") deadlines.push(timeoutMs!);
+    return {
+      exitCode: 0,
+      stdout: args[0] === "inspect" ? "true" : "",
+      stderr: "",
+      truncated: false,
+    };
+  });
+  t.after(() => broker.close());
+  const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
+  await broker.dispatch({ action: "execute", id, command: "echo ok" });
+  await broker.dispatch({ action: "import", id, data: Buffer.from("ok").toString("base64") });
+  assert.deepEqual(deadlines, [120_000, 25_000]);
 });
 
 test("broker bounds concurrency, accepts code only on stdin, destroys timed-out sessions", async (t) => {
@@ -173,7 +192,7 @@ for (const trigger of ["destroy", "ttl", "timeout"] as const) {
     });
     const { id } = (await broker.dispatch({ action: "create" })) as { id: string };
     if (trigger === "ttl") {
-      t.mock.timers.tick(180_000);
+      t.mock.timers.tick(900_000);
       await setImmediate();
     } else {
       await assert.rejects(
