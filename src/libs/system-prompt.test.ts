@@ -29,12 +29,20 @@ test("system and probe prompts contain stable persona and trust boundaries", () 
   assert.match(buildProbeSystemPrompt(), /<proactive_candidates_untrusted>/);
 });
 
-test("task quality takes priority over short-chat imitation throughout the prompts", () => {
+test("casual cat chat and separate bubbles coexist with complete task answers", () => {
   const prompt = buildSystemPrompt();
   assert.equal(prompt, buildSystemPrompt());
   assert.match(prompt, /详实、专业/);
   assert.match(prompt, /Agent 任务的交付/);
   assert.match(prompt, /禁止只发贴图/);
+  assert.match(prompt, /闲聊、寒暄、玩梗和随口一问默认用短句/);
+  assert.match(prompt, /分成两三次 send_message 调用/);
+  assert.match(prompt, /换行只是同一条消息内排版/);
+  assert.match(prompt, /不机械按换行拆散/);
+  assert.match(prompt, /认真回答不等于长篇/);
+  assert.match(prompt, /只是提到技术名词、吐槽代码、玩梗或闲聊，不自动进入严肃模式/);
+  assert.match(prompt, /下一轮恢复闲聊时也恢复猫猫群友的语气/);
+  assert.match(prompt, /一句有实际信息的猫猫式回应/);
   assert.doesNotMatch(prompt, /10–30|抵制展开|不要总结、不要列点|不要写论文/);
   const late = buildLateBindingPrompt({
     wasMentioned: true,
