@@ -1424,10 +1424,15 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
   const sendMessageTool = tool({
     description:
       "向群聊发送一条文字消息。正常回复必须用此工具；只有明确学舌请求可用 send_voice 单独发日语语音。" +
-      "按内容组织连贯的文字，必要时可多次调用。闲聊简短，任务回答充分、专业，允许段落、列表、代码和来源链接。" +
-      "工具任务必须基于实际结果回答，不能用卖萌、过程话或承诺代替交付。",
+      "默认像猫猫群友简短接话；闲聊一条一个意思，自然补充时分两三次调用，换行不会分成多条消息，一句够了不凑条数。" +
+      "任务按需充分回答，段落、列表、代码保持连贯，不机械拆行；工具查询不等于正式长答，可以可爱地给出简短准确的结果。" +
+      "工具任务必须基于实际结果回答，不能用空泛卖萌、过程话或承诺代替交付。",
     inputSchema: z.object({
-      text: z.string().trim().min(1).describe("实际发送的文字答案，长度和结构服从任务需要。"),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("一个消息气泡的文字。闲聊默认短句，不同意思可另调本工具；任务解释按需完整。"),
     }),
     execute: async ({ text }) => {
       if (recallingThisStep)
@@ -2530,7 +2535,7 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
             ...(initial.response.messages ?? []),
             {
               role: "user",
-              content: `本轮必须交付文字答案。请基于上面的实际工具结果回答原问题，说明结论、依据、未完成部分或失败原因；不能假装完成。不要继续执行工具或只发贴图。若只有草稿，可参考但不要照搬内心独白。\n<draft_untrusted>${xmlEscape(initial.text ?? "")}</draft_untrusted>`,
+              content: `本轮必须交付文字答案。请基于上面的实际工具结果回答原问题，按需要说明结论、依据、未完成部分或失败原因；不能假装完成。日常问题可以简短可爱地答清，不因用了工具就写报告；复杂任务不要遗漏必要解释。不要继续执行研究工具或只发贴图；可多次调用 send_message 自然分条，但不凑条数、不拆散代码和列表。若只有草稿，可参考但不要照搬内心独白。\n<draft_untrusted>${xmlEscape(initial.text ?? "")}</draft_untrusted>`,
             },
           ],
           toolChoice: { type: "tool", toolName: "send_message" },

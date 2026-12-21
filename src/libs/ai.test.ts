@@ -35,7 +35,7 @@ import {
 
 type GenerateCall = Record<string, unknown> & {
   model: LanguageModel;
-  tools?: Record<string, { execute?: (...args: unknown[]) => unknown }>;
+  tools?: Record<string, { description?: string; execute?: (...args: unknown[]) => unknown }>;
 };
 
 const models = Object.fromEntries(
@@ -129,6 +129,36 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 }
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
+
+test("casual send_message guidance keeps distinct bubbles without splitting structured answers", async () => {
+  const structured = "按这两步来：\n\n1. 保存文件\n2. 执行命令\n\n```sh\npwd\nls\n```";
+  const f = scripted([
+    async (call) => {
+      const description = call.tools?.send_message?.description ?? "";
+      assert.match(description, /猫猫群友简短接话/);
+      assert.match(description, /分两三次调用/);
+      assert.match(description, /换行不会分成多条消息/);
+      assert.match(description, /不机械拆行/);
+      assert.match(description, /工具查询不等于正式长答/);
+      await runTool(call, "send_message", { text: "猫猫也困了喵" });
+      await runTool(call, "send_message", { text: "再摸一下就去睡" });
+      return result("", ["send_message", "send_message"]);
+    },
+  ]);
+  const reply = await turn(f.dependencies, { userMessage: "困了，摸摸猫" });
+  assert.equal(reply.action, "send");
+  if (reply.action === "send") assert.deepEqual(reply.messages, ["猫猫也困了喵", "再摸一下就去睡"]);
+  assert.equal(f.calls.length, 1);
+  const task = scripted([
+    async (call) => {
+      await runTool(call, "send_message", { text: structured });
+      return result("", ["send_message"]);
+    },
+  ]);
+  const answer = await turn(task.dependencies, { userMessage: "给我具体操作步骤" });
+  assert.equal(answer.action, "send");
+  if (answer.action === "send") assert.deepEqual(answer.messages, [structured]);
+});
 
 test("voice tool stays present when disabled and never synthesizes during model generation", async () => {
   const f = scripted([
@@ -1161,25 +1191,29 @@ describe("main turn architecture", () => {
     }
   });
 
-  test("successful prefetched search also requires text delivery without a model search call", async () => {
+  test("prefetched search recovery allows a short cat reply without a report or another turn", async () => {
     const fake = scripted([
       () => result(),
       async (call) => {
         assert.match(JSON.stringify(call.messages), /prefetched_web_search/);
-        await runTool(call, "send_message", { text: "根据实际搜索结果，目前能确认这些信息。" });
+        assert.match(JSON.stringify(call.messages), /日常问题可以简短可爱地答清/);
+        assert.match(JSON.stringify(call.messages), /复杂任务不要遗漏必要解释/);
+        assert.match(JSON.stringify(call.messages), /可多次调用 send_message 自然分条/);
+        await runTool(call, "send_message", { text: "今天会下雨喵，带上伞" });
         return result("", ["send_message"]);
       },
     ]);
     fake.dependencies.performWebSearch = async () => ({
       ok: true,
-      query: "最新信息",
-      results: [{ title: "最新资料", url: "https://example.com", content: "已核实的内容" }],
+      query: "今天的天气",
+      results: [{ title: "天气预报", url: "https://example.com", content: "今天会下雨" }],
     });
     const reply = await turn(fake.dependencies, {
-      userMessage: "查一下最新信息",
+      userMessage: "今天要带伞吗",
       needsSearch: true,
     });
     assert.equal(reply.action, "send");
+    if (reply.action === "send") assert.deepEqual(reply.messages, ["今天会下雨喵，带上伞"]);
     assert.equal(fake.calls.length, 2);
   });
 
