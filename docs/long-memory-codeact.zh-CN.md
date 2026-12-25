@@ -86,8 +86,34 @@ Unix socket 位于 `/run/nyarbot-codeact/broker.sock`，目录和 socket 的属�
 建议 systemd 配置：`RuntimeDirectory=nyarbot-codeact`、`RuntimeDirectoryMode=0750`、
 `UMask=0007`、`Restart=on-failure`、`KillMode=control-group`，
 `ExecStart=/usr/bin/node /absolute/path/nyarbot/dist/scripts/codeact-broker.js`。
-只运行一个代理实例。进程退出后 systemd 清理 RuntimeDirectory，避免残留 socket；
-启动时清理带 `nyarbot.codeact=true` 标签的旧 worker。
+只运行一个代理实例，启动时清理带 `nyarbot.codeact=true` 标签的旧 worker。
+
+**socket 父目录必须跨服务重启及 stop/start 保持不变。** Docker bind mount 绑定目录 inode；
+默认 `RuntimeDirectoryPreserve=no` 会删除并重建该目录，已运行的机器人容器仍挂着旧空目录，
+从而报 `ENOENT`，即使宿主 broker 正常也无法导入附件。
+安装仓库中的 systemd drop-in 和 tmpfiles 配置（先确认服务用户为 `nyarbot-codeact`、
+服务属组与容器 GID 均为 `1000`；其他部署需调整），保留原 unit 的隔离与权限限制：
+
+```bash
+sudo install -d -m 0755 /etc/systemd/system/nyarbot-codeact.service.d
+sudo install -m 0644 deploy/systemd/nyarbot-codeact.service.d/runtime.conf \
+  /etc/systemd/system/nyarbot-codeact.service.d/runtime.conf
+sudo install -m 0644 deploy/systemd/nyarbot-codeact-tmpfiles.conf \
+  /etc/tmpfiles.d/nyarbot-codeact.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/nyarbot-codeact.conf
+sudo systemctl daemon-reload
+sudo systemd-analyze verify nyarbot-codeact.service
+```
+
+`RuntimeDirectoryPreserve=yes` 覆盖手动 stop/start；`ExecStartPre` 只移除固定的旧 socket，
+不删除父目录，处理崩溃残留。tmpfiles 在开机早期创建目录，避免 Docker 自动恢复容器时
+bind 源目录尚不存在。`Requires`/`After` 确保 broker 在 Docker 之后启动；
+`PartOf=docker.service` 让 Docker 重启联动重启 broker，但不要为验证此配置重启共享 Docker。
+在无活跃任务的维护窗口重启 broker，确认原机器人容器内仍可连接 socket。
+若容器已挂住旧目录，需使用全部现有 Compose overlays，仅对 `nyarbot` 执行
+`up -d --force-recreate --no-deps --no-build --pull never nyarbot` 恢复挂载；
+仅重启 broker 无法修复已经失效的挂载。不要在容器运行时删除该目录或执行
+`systemctl clean --what=runtime nyarbot-codeact`。
 
 机器人仅增加 `compose.codeact.yaml` 覆盖文件，共享该控制 socket 目录（只读挂载）；
 worker 从不继承该挂载，不接触机器人数据、项目文件、凭据或 Docker socket。
