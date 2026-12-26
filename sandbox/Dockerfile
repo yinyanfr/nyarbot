@@ -4,7 +4,6 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
        python3 libstdc++6 file jq unzip 7zip libx264-164 libopus0 \
-       libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libjpeg62-turbo libgif7 librsvg2-2 fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 # Local-file media tools only: do not pull Debian FFmpeg's networking, XML,
@@ -42,10 +41,6 @@ RUN python3 -m venv /opt/python \
     && /opt/python/bin/pip uninstall -y setuptools pip
 
 FROM node AS drawing
-RUN apt-get update && apt-get install -y --no-install-recommends \
-       python3 build-essential pkg-config libcairo2-dev libpango1.0-dev \
-       libjpeg-dev libgif-dev librsvg2-dev \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/drawing
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
@@ -53,6 +48,8 @@ COPY smoke-drawing.mjs ./
 
 # Copy runtimes only: no npm, npx, corepack, Yarn or Python package installers.
 FROM base
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=media /opt/ffmpeg/bin/ /usr/local/bin/
 COPY --from=media /opt/ffmpeg/share/ /usr/share/doc/nyarbot-ffmpeg/
@@ -67,6 +64,11 @@ ENV PATH="/opt/python/bin:${PATH}" HOME=/work MPLBACKEND=Agg MPLCONFIGDIR=/work/
     MATPLOTLIBRC=/opt/drawing/matplotlibrc \
     NODE_PATH=/opt/drawing/node_modules
 RUN node /opt/drawing/smoke-drawing.mjs /tmp \
+    && for package in libxml2 libtiff6 libx11-6 libx11-data libxrender1; do \
+         if dpkg-query -W "$package" >/dev/null 2>&1; then \
+           echo "Unexpected drawing dependency: $package" >&2; exit 1; \
+         fi; \
+       done \
     && python /tmp/test-export-image.py \
     && MPLCONFIGDIR=/tmp/matplotlib python -c "import matplotlib.pyplot as p; p.plot([1,2,3]); p.title('plot'); p.savefig('/tmp/plot.png')" \
     && python -c "from PIL import Image; [Image.open('/tmp/'+n+'.png').verify() for n in ('canvas','three','plot')]" \

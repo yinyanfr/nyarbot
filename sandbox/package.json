@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@napi-rs/canvas": "1.0.2",
     "@resvg/resvg-js": "2.6.2",
-    "canvas": "3.2.5",
     "jsdom": "29.1.1",
     "three": "0.188.0"
   }

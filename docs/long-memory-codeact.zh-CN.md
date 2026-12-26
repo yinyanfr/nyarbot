@@ -62,10 +62,12 @@ worker 仍使用代理固定的 `nyarbot-codeact:local` 标签；替换该标签
 
 #### 编程绘图与图片发送
 
-CodeAct worker 预装 Node `canvas`、`three`、`jsdom`、`@resvg/resvg-js`，
+CodeAct worker 预装 Node `@napi-rs/canvas`（Canvas 2D）、`three`、`jsdom`、`@resvg/resvg-js`，
 Python Pillow、Matplotlib（默认无窗口 Agg）及 Noto CJK 字体；不使用 turtle。
 模型只能通过代码绘图，未接入任何模型生图 API。Node CommonJS 可通过 `NODE_PATH`
-直接 `require("canvas")`；ESM 从 `/opt/drawing/node_modules/` 绝对路径导入。
+直接 `require("@napi-rs/canvas")`；ESM 从 `/opt/drawing/node_modules/` 绝对路径导入。
+Canvas 使用无窗口 Skia 后端，不依赖 Cairo／librsvg；运行镜像不安装
+libxml2、TIFF 或 X11／XRender，避免为编程绘图引入不需要的系统解析及桌面依赖。
 Three.js 支持 `SVGRenderer` + jsdom → resvg → PNG，属于基础几何渲染，
 不是 WebGL 全功能渲染，不保证纹理、阴影等效果。绘图写到 `/work`；
 Matplotlib 缓存位于可写的 `/work/.matplotlib`。

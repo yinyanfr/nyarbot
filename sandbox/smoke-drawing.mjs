@@ -1,12 +1,12 @@
-import { createRequire } from "node:module";
+import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { JSDOM } from "jsdom";
 import * as THREE from "three";
 import { SVGRenderer } from "three/addons/renderers/SVGRenderer.js";
 import { Resvg } from "@resvg/resvg-js";
 
-const require = createRequire(import.meta.url);
-const { createCanvas } = require("canvas");
+assert.equal(GlobalFonts.has("Noto Sans CJK SC"), true, "Chinese drawing font must be available");
 const directory = process.argv[2] ?? "/work";
 const canvas = createCanvas(128, 128);
 const context = canvas.getContext("2d");
