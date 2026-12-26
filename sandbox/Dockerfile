@@ -65,7 +65,7 @@ ENV PATH="/opt/python/bin:${PATH}" HOME=/work MPLBACKEND=Agg MPLCONFIGDIR=/work/
     NODE_PATH=/opt/drawing/node_modules
 RUN node /opt/drawing/smoke-drawing.mjs /tmp \
     && for package in libxml2 libtiff6 libx11-6 libx11-data libxrender1; do \
-         if dpkg-query -W "$package" >/dev/null 2>&1; then \
+         if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then \
            echo "Unexpected drawing dependency: $package" >&2; exit 1; \
          fi; \
        done \
