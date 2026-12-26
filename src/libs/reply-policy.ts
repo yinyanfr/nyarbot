@@ -6,6 +6,8 @@ const AGENT_TOOLS = new Set([
   "describeTelegramMedia",
   "fetchTelegramFile",
   "codeact",
+  "search_images",
+  "send_images",
   "recallMemory",
   "searchEvents",
   "searchConcepts",

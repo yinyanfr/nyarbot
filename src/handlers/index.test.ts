@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createCanvas } from "@napi-rs/canvas";
 import test from "node:test";
 import { Bot } from "grammy";
 import type { User } from "../global.d.js";
@@ -1245,6 +1246,8 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
       );
     }
     if (method === "getFile") return { file_path: "files/image.jpg" };
+    if (method === "sendPhoto") return { message_id: 501 };
+    if (method === "sendMediaGroup") return [{ message_id: 501 }, { message_id: 502 }];
     return true;
   };
   const ctx = {
@@ -1256,6 +1259,8 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
       sendMessage: (...args: unknown[]): Promise<unknown> => callApi("sendMessage", ...args),
       sendSticker: (...args: unknown[]) => callApi("sendSticker", ...args),
       sendVoice: (...args: unknown[]) => callApi("sendVoice", ...args),
+      sendPhoto: (...args: unknown[]) => callApi("sendPhoto", ...args),
+      sendMediaGroup: (...args: unknown[]) => callApi("sendMediaGroup", ...args),
       getFile: (...args: unknown[]) => callApi("getFile", ...args),
     },
   };
@@ -1306,6 +1311,47 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
     });
   return { run, dependencies, ctx, generated, turns, recordedMessages, pushed, replies, apiCalls };
 }
+
+test("AI image delivery tracks only Telegram-confirmed photos and reports album failure", async () => {
+  const image = {
+    bytes: createCanvas(32, 32).toBuffer("image/png"),
+    filename: "cat.png",
+    caption: "猫",
+  };
+  for (const count of [1, 2]) {
+    const setup = aiTurnFixture([
+      {
+        action: "send",
+        messages: ["画好啦"],
+        stickerFileId: null,
+        images: Array.from({ length: count }, () => image),
+      },
+    ]);
+    await setup.run();
+    assert.ok(
+      setup.apiCalls.some((call) => call.method === (count === 1 ? "sendPhoto" : "sendMediaGroup")),
+    );
+    assert.match(JSON.stringify(setup.recordedMessages), /图片：猫/);
+    assert.match(JSON.stringify(setup.recordedMessages), /501/);
+    assert.equal(setup.generated.length, 1);
+  }
+  const failed = aiTurnFixture(
+    [
+      {
+        action: "send",
+        messages: ["画好啦"],
+        stickerFileId: null,
+        images: [image, image],
+      },
+    ],
+    { sendMediaGroup: [1] },
+  );
+  await failed.run();
+  assert.doesNotMatch(JSON.stringify(failed.recordedMessages), /图片：猫/);
+  assert.match(JSON.stringify(failed.recordedMessages), /图片发送失败/);
+  assert.equal(failed.apiCalls.filter((call) => call.method === "sendMediaGroup").length, 1);
+  assert.equal(failed.generated.length, 1);
+});
 
 test("explicit setting saves use the real current message and bypass the model", async () => {
   const { initDatabase, closeDatabase } = await import("../services/database.js");

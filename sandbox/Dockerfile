@@ -4,6 +4,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
        python3 libstdc++6 file jq unzip 7zip libx264-164 libopus0 \
+       libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libjpeg62-turbo libgif7 librsvg2-2 fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 # Local-file media tools only: do not pull Debian FFmpeg's networking, XML,
@@ -37,8 +38,18 @@ RUN python3 -m venv /opt/python \
        numpy==2.4.6 sympy==1.14.0 simpy==4.1.2 mpmath==1.3.0 \
        pypdf==7.3.1 python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2 \
        Pillow==13.0.0 beautifulsoup4==4.15.0 defusedxml==0.7.1 \
-       EbookLib==0.21 \
+       EbookLib==0.21 matplotlib==3.11.2 \
     && /opt/python/bin/pip uninstall -y setuptools pip
+
+FROM node AS drawing
+RUN apt-get update && apt-get install -y --no-install-recommends \
+       python3 build-essential pkg-config libcairo2-dev libpango1.0-dev \
+       libjpeg-dev libgif-dev librsvg2-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/drawing
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY smoke-drawing.mjs ./
 
 # Copy runtimes only: no npm, npx, corepack, Yarn or Python package installers.
 FROM base
@@ -46,9 +57,20 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=media /opt/ffmpeg/bin/ /usr/local/bin/
 COPY --from=media /opt/ffmpeg/share/ /usr/share/doc/nyarbot-ffmpeg/
 COPY --from=python /opt/python /opt/python
+COPY --from=drawing /opt/drawing /opt/drawing
+COPY matplotlibrc /opt/drawing/matplotlibrc
+COPY --chmod=755 export-image.py /usr/local/bin/export-image
+COPY test-export-image.py /tmp/test-export-image.py
 COPY --chmod=755 safe-extract.py /usr/local/bin/safe-extract
 COPY --chmod=755 read-epub.py /usr/local/bin/read-epub
-ENV PATH="/opt/python/bin:${PATH}" HOME=/work
+ENV PATH="/opt/python/bin:${PATH}" HOME=/work MPLBACKEND=Agg MPLCONFIGDIR=/work/.matplotlib \
+    MATPLOTLIBRC=/opt/drawing/matplotlibrc \
+    NODE_PATH=/opt/drawing/node_modules
+RUN node /opt/drawing/smoke-drawing.mjs /tmp \
+    && python /tmp/test-export-image.py \
+    && MPLCONFIGDIR=/tmp/matplotlib python -c "import matplotlib.pyplot as p; p.plot([1,2,3]); p.title('plot'); p.savefig('/tmp/plot.png')" \
+    && python -c "from PIL import Image; [Image.open('/tmp/'+n+'.png').verify() for n in ('canvas','three','plot')]" \
+    && rm /tmp/canvas.png /tmp/three.png /tmp/plot.png /tmp/test-export-image.py
 USER 65534:65534
 WORKDIR /work
 CMD ["sleep", "180"]

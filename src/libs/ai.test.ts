@@ -8,6 +8,7 @@ import {
   type LanguageModel,
 } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
+import { createCanvas } from "@napi-rs/canvas";
 import { VideoReadError } from "./video.js";
 import type { UserMemory } from "./user-memory.js";
 import { MemoryBudgetExceededError } from "../services/user-memory.js";
@@ -129,6 +130,99 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 }
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
+
+test("send_images registers mixed real sources before sandbox cleanup, without invoking image generation", async () => {
+  const png = createCanvas(32, 32).toBuffer("image/png");
+  let closed = false,
+    downloaded = 0;
+  const fake = scripted([
+    async (call) => {
+      assert.match(
+        JSON.stringify(
+          await runTool(call, "send_images", {
+            images: [{ source: "search", ref: "https://example.com/forged.png" }],
+          }),
+        ),
+        /失败/,
+      );
+      const search = await runTool(call, "search_images", { query: "猫照片" });
+      assert.match(JSON.stringify(search), /search-image-1/);
+      assert.match(
+        JSON.stringify(
+          await runTool(call, "send_images", {
+            images: [
+              { source: "sandbox", ref: "/work/cat.png" },
+              { source: "telegram", ref: "attachment-1" },
+              { source: "search", ref: "search-image-1", caption: "网络照片" },
+            ],
+          }),
+        ),
+        /已登记/,
+      );
+      await runTool(call, "send_message", { text: "画好啦，也附上参考图喵。" });
+      return result("", ["search_images", "send_images", "send_message"]);
+    },
+  ]);
+  fake.dependencies.createCodeActSession = () => ({
+    execute: async () => ({ exitCode: 0, stdout: "", stderr: "", truncated: false }),
+    importFile: async () => "/work/attachment-test",
+    exportImage: async (path) => {
+      assert.equal(closed, false);
+      assert.equal(path, "/work/cat.png");
+      return png;
+    },
+    close: async () => {
+      closed = true;
+    },
+  });
+  fake.dependencies.fetch = async () =>
+    Response.json({
+      images: [
+        { url: "https://example.com/cat.png", description: "cat" },
+        "http://127.0.0.1/secret.png",
+      ],
+    });
+  fake.dependencies.downloadPublic = async (url, options) => {
+    assert.equal(url, "https://example.com/cat.png");
+    assert.equal(options?.maxBytes, 10 * 1024 * 1024);
+    downloaded++;
+    return new Blob([new Uint8Array(png)], { type: "image/png" });
+  };
+  const output = await turn(fake.dependencies, {
+    allowRichContentTools: true,
+    telegramFiles: {
+      attachments: [{ ref: "attachment-1", type: "image" }],
+      fetch: async () => png,
+    },
+  });
+  assert.equal(output.action, "send");
+  if (output.action !== "send") return;
+  assert.equal(output.images?.length, 3);
+  assert.equal(output.images?.[2]?.caption, "网络照片");
+  assert.equal(closed, true);
+  assert.equal(downloaded, 1);
+});
+
+test("image tools remain present but disabled without media capability", async () => {
+  const fake = scripted([
+    async (call) => {
+      assert.match(
+        JSON.stringify(
+          await runTool(call, "send_images", {
+            images: [{ source: "sandbox", ref: "/work/cat.png" }],
+          }),
+        ),
+        /不允许/,
+      );
+      assert.match(
+        JSON.stringify(await runTool(call, "search_images", { query: "cat" })),
+        /不可用/,
+      );
+      return result();
+    },
+  ]);
+  await turn(fake.dependencies, { allowRichContentTools: false });
+});
 
 test("casual send_message guidance keeps distinct bubbles without splitting structured answers", async () => {
   const structured = "按这两步来：\n\n1. 保存文件\n2. 执行命令\n\n```sh\npwd\nls\n```";
@@ -640,6 +734,9 @@ test("CodeAct is gated and cleaned up even if the main model fails", async () =>
     },
   ]);
   fake.dependencies.createCodeActSession = () => ({
+    exportImage: async () => {
+      throw new Error("unexpected export");
+    },
     importFile: async () => "/work/attachment-test",
     execute: async () => {
       executions++;
@@ -694,6 +791,9 @@ test("Telegram attachments are not downloaded automatically or authorized by tex
     },
   ]);
   fake.dependencies.createCodeActSession = () => ({
+    exportImage: async () => {
+      throw new Error("unexpected export");
+    },
     execute: async () => ({ exitCode: 0, stdout: "", stderr: "", truncated: false }),
     importFile: async (bytes) => {
       imports++;
@@ -735,6 +835,9 @@ test("Telegram attachment tools bound total bytes and failed attempts, containin
       },
     ]);
     fake.dependencies.createCodeActSession = () => ({
+      exportImage: async () => {
+        throw new Error("unexpected export");
+      },
       execute: async () => ({ exitCode: 0, stdout: "", stderr: "", truncated: false }),
       importFile: async () => {
         imports++;
@@ -999,6 +1102,9 @@ describe("main turn architecture", () => {
     fake.dependencies.generateText = generateText;
     fake.dependencies.models = { ...models, replyDeepseekFlash: model };
     fake.dependencies.createCodeActSession = () => ({
+      exportImage: async () => {
+        throw new Error("unexpected export");
+      },
       importFile: async () => "/work/attachment-test",
       execute: async () => ({
         exitCode: 0,
@@ -1085,6 +1191,9 @@ describe("main turn architecture", () => {
     fake.dependencies.generateText = generateText;
     fake.dependencies.models = { ...models, replyDeepseekFlash: model };
     fake.dependencies.createCodeActSession = () => ({
+      exportImage: async () => {
+        throw new Error("unexpected export");
+      },
       importFile: async () => "/work/attachment-test",
       execute: async () => ({
         exitCode: 0,
@@ -1161,6 +1270,9 @@ describe("main turn architecture", () => {
         sessions++;
         return {
           importFile: async () => "/work/attachment-test",
+          exportImage: async () => {
+            throw new Error("unexpected export");
+          },
           execute: async () => {
             executions++;
             return {
@@ -1605,6 +1717,8 @@ describe("main turn architecture", () => {
         "webSearch",
         "startSubagent",
         "codeact",
+        "search_images",
+        "send_images",
         "fetchTelegramFile",
         "saveBotRule",
         "retractBotRule",

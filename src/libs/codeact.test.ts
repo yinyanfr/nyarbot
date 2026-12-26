@@ -51,3 +51,35 @@ test("client fails closed when unconfigured or cancelled", async () => {
     /ENOENT/,
   );
 });
+
+test("image export has a separate bounded response channel without changing command output limits", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "codeact-image-"));
+  const socket = join(directory, "b.sock");
+  const bytes = Buffer.alloc(200_000, 42);
+  const calls: string[][] = [];
+  const broker = createCodeActBroker(async (args) => {
+    calls.push(args);
+    return {
+      exitCode: 0,
+      stdout: args.includes("/usr/local/bin/export-image") ? bytes.toString("base64") : "",
+      stderr: "",
+      truncated: false,
+    };
+  });
+  await new Promise<void>((resolve) => broker.server.listen(socket, resolve));
+  t.after(async () => {
+    await broker.close();
+    await new Promise<void>((resolve) => broker.server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const client = createCodeActSession(socket);
+  for (const path of ["/etc/passwd", "/work/../etc/passwd", "/work//x", "/work/./x"]) {
+    await assert.rejects(client.exportImage(path), /路径/);
+  }
+  assert.equal(calls.filter((args) => args[0] === "exec").length, 0);
+  assert.deepEqual(await client.exportImage("/work/cat.png"), bytes);
+  assert.ok(calls.some((args) => args.includes("-I") && args.at(-1) === "/work/cat.png"));
+  for (let i = 1; i < 10; i++) await client.exportImage("/work/cat.png");
+  await assert.rejects(client.exportImage("/work/cat.png"), /预算/);
+  await client.close();
+});

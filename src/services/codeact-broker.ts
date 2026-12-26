@@ -1,4 +1,10 @@
 import { spawn } from "node:child_process";
+import {
+  IMAGE_MAX_BYTES,
+  IMAGE_RESPONSE_LIMIT,
+  IMAGES_MAX_BYTES,
+  IMAGES_MAX_COUNT,
+} from "../libs/image-limits.js";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import {
@@ -47,7 +53,12 @@ export function sandboxArgs(id: string): string[] {
   ];
 }
 
-export async function runDocker(args: string[], input = "", timeoutMs = 30_000) {
+export async function runDocker(
+  args: string[],
+  input = "",
+  timeoutMs = 30_000,
+  outputLimit = OUTPUT_LIMIT,
+) {
   return new Promise<{ exitCode: number; stdout: string; stderr: string; truncated: boolean }>(
     (resolve, reject) => {
       const child = spawn("docker", args, {
@@ -60,12 +71,12 @@ export async function runDocker(args: string[], input = "", timeoutMs = 30_000) 
         truncated = false,
         timedOut = false;
       const append = (chunk: Buffer, stream: "stdout" | "stderr") => {
-        const remaining = Math.max(0, OUTPUT_LIMIT - size);
+        const remaining = Math.max(0, outputLimit - size);
         const text = chunk.subarray(0, remaining).toString();
         size += chunk.length;
         if (stream === "stdout") stdout += text;
         else stderr += text;
-        if (size > OUTPUT_LIMIT) truncated = true;
+        if (size > outputLimit) truncated = true;
       };
       child.stdout.on("data", (chunk: Buffer) => append(chunk, "stdout"));
       child.stderr.on("data", (chunk: Buffer) => append(chunk, "stderr"));
@@ -95,6 +106,8 @@ export function createCodeActBroker(run = runDocker) {
       retryDelayMs: number;
       importedBytes: number;
       importedFiles: number;
+      exportedFiles: number;
+      exportedBytes: number;
       destroying?: Promise<void>;
     }
   >();
@@ -149,6 +162,8 @@ export function createCodeActBroker(run = runDocker) {
         retryDelayMs: 1_000,
         importedBytes: 0,
         importedFiles: 0,
+        exportedFiles: 0,
+        exportedBytes: 0,
       });
       try {
         const work = run(sandboxArgs(id));
@@ -174,6 +189,60 @@ export function createCodeActBroker(run = runDocker) {
       return { ok: true };
     }
     if (!sessions.has(id)) throw new Error("沙盒已失效");
+    if (body.action === "exportImage") {
+      const session = sessions.get(id)!;
+      if (session.closing || session.busy) throw new Error("沙盒已关闭或正在执行");
+      if (
+        typeof body.path !== "string" ||
+        body.path.length > 1024 ||
+        !body.path.startsWith("/work/") ||
+        body.path.includes("\0") ||
+        body.path
+          .slice(6)
+          .split("/")
+          .some((part) => !part || part === "." || part === "..")
+      )
+        throw new Error("无效图片路径");
+      if (session.exportedFiles >= IMAGES_MAX_COUNT || session.exportedBytes >= IMAGES_MAX_BYTES)
+        throw new Error("图片导出预算已用尽");
+      session.exportedFiles++;
+      session.busy = true;
+      try {
+        const result = await run(
+          [
+            "exec",
+            "-i",
+            `nyarbot-codeact-${id}`,
+            "/opt/python/bin/python",
+            "-I",
+            "/usr/local/bin/export-image",
+            body.path,
+          ],
+          "",
+          25_000,
+          IMAGE_RESPONSE_LIMIT,
+        );
+        if (result.exitCode !== 0 || result.truncated) throw new Error("图片导出失败");
+        const data = result.stdout.trim();
+        if (data.length > IMAGE_RESPONSE_LIMIT || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))
+          throw new Error("无效图片数据");
+        const bytes = Buffer.from(data, "base64");
+        if (
+          bytes.length > IMAGE_MAX_BYTES ||
+          bytes.toString("base64") !== data ||
+          session.exportedBytes + bytes.length > IMAGES_MAX_BYTES
+        )
+          throw new Error("图片导出超限");
+        session.exportedBytes += bytes.length;
+        if (session.closing || !sessions.has(id)) throw new Error("沙盒已失效");
+        return { data };
+      } catch {
+        await destroy(id).catch(() => undefined);
+        throw new Error("图片导出失败，沙盒已关闭");
+      } finally {
+        session.busy = false;
+      }
+    }
     const importing = body.action === "import";
     if (
       !importing &&

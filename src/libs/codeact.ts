@@ -1,5 +1,6 @@
 import { request } from "node:http";
 import config from "../configs/env.js";
+import { IMAGE_MAX_BYTES, IMAGE_RESPONSE_LIMIT } from "./image-limits.js";
 import {
   CODEACT_MAX_CALLS,
   CODEACT_REQUEST_TIMEOUT_MS,
@@ -35,7 +36,9 @@ export function createCodeActSession(socketPath = config.codeactSocketPath) {
           let text = "";
           res.on("data", (chunk: Buffer) => {
             text += chunk.toString();
-            if (text.length > 100_000) req.destroy(new Error("沙盒响应过大"));
+            const limit =
+              "action" in body && body.action === "exportImage" ? IMAGE_RESPONSE_LIMIT : 100_000;
+            if (text.length > limit) req.destroy(new Error("沙盒响应过大"));
           });
           res.on("end", () => {
             try {
@@ -90,6 +93,14 @@ export function createCodeActSession(socketPath = config.codeactSocketPath) {
       )
         throw new Error("无效附件路径");
       return result.path;
+    },
+    async exportImage(path: string, signal?: AbortSignal): Promise<Buffer> {
+      const result = await perform({ action: "exportImage", path }, signal);
+      if (typeof result.data !== "string") throw new Error("无效图片响应");
+      const bytes = Buffer.from(result.data, "base64");
+      if (bytes.length > IMAGE_MAX_BYTES || bytes.toString("base64") !== result.data)
+        throw new Error("无效图片响应");
+      return bytes;
     },
     async close(): Promise<void> {
       closed = true;

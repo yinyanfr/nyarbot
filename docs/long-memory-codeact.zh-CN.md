@@ -60,6 +60,42 @@ worker 仍使用代理固定的 `nyarbot-codeact:local` 标签；替换该标签
 
 ### 准备（需要运维人员执行；不是部署脚本）
 
+#### 编程绘图与图片发送
+
+CodeAct worker 预装 Node `canvas`、`three`、`jsdom`、`@resvg/resvg-js`，
+Python Pillow、Matplotlib（默认无窗口 Agg）及 Noto CJK 字体；不使用 turtle。
+模型只能通过代码绘图，未接入任何模型生图 API。Node CommonJS 可通过 `NODE_PATH`
+直接 `require("canvas")`；ESM 从 `/opt/drawing/node_modules/` 绝对路径导入。
+Three.js 支持 `SVGRenderer` + jsdom → resvg → PNG，属于基础几何渲染，
+不是 WebGL 全功能渲染，不保证纹理、阴影等效果。绘图写到 `/work`；
+Matplotlib 缓存位于可写的 `/work/.matplotlib`。
+
+`search_images` 返回本轮登记的网络图片引用；下载沿用 SDK 的逐跳 URL 校验及
+Node DNS 校验/连接地址绑定，限制下载大小与时间。`send_images` 可以混合：
+
+- `source=sandbox`、`ref=/work/cat.png`：从当前沙盒导出。
+- `source=telegram`、`ref=attachment-N`：当前消息、引用消息或程序提供的真实群附件。
+- `source=search`、`ref=search-image-N`：本轮图片搜索返回的引用。
+
+每次及每轮最多 10 张，每张最多 10 MiB，合计最多 40 MiB；
+仅接受 PNG/JPEG/WebP，最多 1600 万像素，并遵守 Telegram 图片边长和长宽比限制。
+沙盒图片在隔离环境中重新编码为 PNG，保留透明通道、移除元数据后导出。
+导出逐级 `openat`/`O_NOFOLLOW`，仅允许 `/work` 下的普通文件，拒绝链接、路径穿越和 FIFO。
+普通命令输出仍限制 24,000 字节，图片使用单独的有界响应通道。
+单张使用 `sendPhoto`，多张使用 `sendMediaGroup`；只上传字节，不让 Telegram 访问模型提供的路径或 URL。
+工具仅登记图片，退出模型回合前先取出字节，再销毁沙盒；现有发送层负责实际交付。
+只有 API 成功返回的图片才记入运行时历史，失败发送文字通知，不自动拆散相册重发。
+agent 任务仍须用 `send_message` 实质文字交付。
+图片工具保持稳定 schema，受现有富内容、媒体和搜索防滥用权限限制；
+主动回合不因此获得原先没有的 CodeAct/富内容权限。
+
+绘图依赖在 `sandbox/package.json`/`package-lock.json` 固定，
+不向最终 worker 加入 npm/pip。worker 构建时验证 canvas、Three.js SVG、Matplotlib
+真实出图及安全导出边界。需要同时更新 worker 镜像、宿主 broker 编译产物和 bot；
+仅重建 bot 不会获得新的绘图依赖及导出协议。
+macOS Docker Desktop 可以验证镜像构建和绘图库，但没有 `runsc` 时不能当作 gVisor 端到端验收；
+不得通过修改生产隔离参数绕过。
+
 ```bash
 docker build -t nyarbot-codeact:local -f sandbox/Dockerfile sandbox
 npm run build

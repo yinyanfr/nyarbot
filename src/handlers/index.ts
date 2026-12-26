@@ -42,6 +42,7 @@ import { generateWordcloudPreviewForDateWithRetry } from "../libs/wordcloud.js";
 import { formatTimestamp, todayDateStr, yesterdayDateStr } from "../libs/time.js";
 import { logger } from "../libs/logger.js";
 import { INCOMPLETE_TASK_REPLY, requiresTextReply } from "../libs/reply-policy.js";
+import { sendImages, type OutgoingImage } from "../libs/images.js";
 import type { User } from "../global.d.js";
 import type { BotContext, BotInfo } from "./context.js";
 import { MAX_BUFFER_TEXT, LOVE_REGEX, EIGHT_HOURS_MS } from "./constants.js";
@@ -610,6 +611,7 @@ async function sendAiMessages(
     messages: string[];
     stickerFileId: string | null;
     voice?: VoiceIntent;
+    images?: OutgoingImage[];
     signal?: AbortSignal;
   },
   dependencies: AiTurnDependencies,
@@ -677,6 +679,41 @@ async function sendAiMessages(
     // Stagger messages to mimic human typing rhythm, but not after the last one
     if (i < messages.length - 1) {
       await dependencies.delay(MESSAGE_DELAY_MS, signal);
+    }
+  }
+
+  if (params.images?.length && !textDispatchFailed) {
+    try {
+      const messageIds = await sendImages(ctx.api, chatId, params.images, signal);
+      for (const [index, messageId] of messageIds.entries()) {
+        const marker = `[图片${params.images[index]?.caption ? `：${params.images[index]!.caption}` : ""}]`;
+        dependencies.touchBotActivity();
+        dependencies.pushMessage(config.tgGroupId, "bot", config.botUsername, marker);
+        sentMessages.push(marker);
+        try {
+          await dependencies.runtime.recordBotMessages({ messages: [marker], messageId });
+        } catch (err) {
+          logger.warn(
+            { err, messageId },
+            "sendAiMessages: delivered image history could not be saved",
+          );
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, "sendAiMessages: image dispatch failed");
+      try {
+        const text = "图片发送失败了，这次没有确认送达喵。";
+        const receipt = await sendTextMessageWithReplyFallback({
+          ctx,
+          chatId,
+          text,
+          ...(signal ? { signal } : {}),
+        });
+        sentMessages.push(text);
+        await trackText(text, receipt);
+      } catch {
+        logger.warn("sendAiMessages: image failure notice could not be delivered");
+      }
     }
   }
 
@@ -1320,6 +1357,7 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
           messages: result.messages,
           stickerFileId: result.stickerFileId,
           ...(result.voice ? { voice: result.voice } : {}),
+          ...(result.images ? { images: result.images } : {}),
           ...(abortSignal ? { signal: abortSignal } : {}),
         },
         dependencies,
