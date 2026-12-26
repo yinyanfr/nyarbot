@@ -6,14 +6,14 @@ import * as THREE from "three";
 import { SVGRenderer } from "three/addons/renderers/SVGRenderer.js";
 import { Resvg } from "@resvg/resvg-js";
 
-assert.equal(GlobalFonts.has("Noto Sans CJK SC"), true, "Chinese drawing font must be available");
+assert.equal(GlobalFonts.has("Noto Sans CJK JP"), true, "Chinese drawing font must be available");
 const directory = process.argv[2] ?? "/work";
 const canvas = createCanvas(128, 128);
 const context = canvas.getContext("2d");
 context.fillStyle = "#ffcc88";
 context.fillRect(0, 0, 128, 128);
 context.fillStyle = "#111";
-context.font = '20px "Noto Sans CJK SC"';
+context.font = '20px "Noto Sans CJK JP"';
 context.fillText("猫猫", 10, 70);
 writeFileSync(`${directory}/canvas.png`, canvas.toBuffer("image/png"));
 
