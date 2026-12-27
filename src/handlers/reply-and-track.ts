@@ -8,7 +8,7 @@ import { formatForTelegramHtml } from "../libs/format-telegram.js";
 import { groupRuntime } from "../libs/group-runtime.js";
 import { telegramSignal } from "../libs/abort.js";
 import { InputFile } from "grammy";
-import { greetingVoice, voiceService, type VoiceIntent } from "../libs/voice.js";
+import { voiceService, type GreetingKind } from "../libs/voice.js";
 
 function isReplyTargetMissingError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
@@ -30,7 +30,7 @@ export interface ReplyAndTrackDependencies {
   recordBotMessages: typeof groupRuntime.recordBotMessages;
   touchBotActivity: typeof touchBotActivity;
   formatForTelegramHtml: typeof formatForTelegramHtml;
-  scheduleGreetingVoice?: (ctx: BotContext, text: string, intent: VoiceIntent) => void;
+  scheduleGreetingVoice?: (ctx: BotContext, text: string, kind: GreetingKind) => void;
 }
 
 export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
@@ -58,8 +58,11 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
         });
       dependencies.touchBotActivity();
       if (kind === "command_nighty" || kind === "morning_greeting") {
-        const intent = greetingVoice([kind === "command_nighty" ? "晚安" : "早安"]);
-        if (intent) dependencies.scheduleGreetingVoice?.(ctx, text, intent);
+        dependencies.scheduleGreetingVoice?.(
+          ctx,
+          text,
+          kind === "command_nighty" ? "night" : "morning",
+        );
       }
     };
 
@@ -128,13 +131,14 @@ export const replyAndTrack = createReplyAndTrack({
   recordBotMessages: groupRuntime.recordBotMessages.bind(groupRuntime),
   touchBotActivity,
   formatForTelegramHtml,
-  scheduleGreetingVoice: (ctx, text, intent) => {
+  scheduleGreetingVoice: (ctx, text, greeting) => {
     if (!config.aivisSpeechUrl || ctx.chatId?.toString() !== config.tgGroupId) return;
     groupRuntime.scheduleCommandTurn({
       label: `greeting-voice:${ctx.msgId ?? "unknown"}`,
       async execute(signal) {
         const marker = await voiceService.dispatch({
-          intent,
+          greeting,
+          ...(ctx.from ? { recipientKey: String(ctx.from.id) } : {}),
           requested: true,
           messages: [text],
           signal,

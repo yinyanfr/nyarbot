@@ -10,6 +10,7 @@ import {
   validateVoice,
   wavDuration,
   type VoiceIntent,
+  type VoiceServiceDependencies,
 } from "./voice.js";
 
 const intent: VoiceIntent = { text: "おはようにゃ。", style: "ノーマル", mode: "supplement" };
@@ -38,12 +39,21 @@ function fixture(
     fetch?: typeof fetch;
     encode?: typeof encodeVoice;
     url?: string;
+    generateGreeting?: VoiceServiceDependencies["generateGreeting"];
   } = {},
 ) {
   let now = 0;
   let warnings = 0;
   const requests: { url: string; init?: RequestInit }[] = [];
+  let greetingCount = 0;
   const service = createVoiceService({
+    generateGreeting:
+      options.generateGreeting ??
+      (async ({ kind }) => ({
+        text: `おはようにゃ。元気でね。${++greetingCount}`,
+        style: kind === "morning" ? "ノーマル" : "ねむたい",
+        mode: "supplement",
+      })),
     url: options.url ?? "http://engine",
     now: () => now,
     warn: () => warnings++,
@@ -176,7 +186,7 @@ test("voice pipeline selects UUID and signed style ID, preserves AudioQuery and 
   let delivered = false;
   const marker = await f.service.dispatch({
     intent,
-    messages: ["早安"],
+    messages: ["普通文字回复"],
     send: async (audio) => {
       assert.deepEqual(audio.data, ogg);
       assert.equal(audio.duration, 1);
@@ -216,7 +226,7 @@ test("supplements require delivered text, only authenticated repeat requests per
   );
 });
 
-test("requested and fixed voice bypass cooldowns; previews and spontaneous voice are independent", async () => {
+test("requested greetings bypass cooldowns; previews and spontaneous voice are independent", async () => {
   const f = fixture();
   const send = async () => undefined;
   assert.ok(await f.service.dispatch({ messages: ["晚安"], send }));
@@ -233,6 +243,138 @@ test("requested and fixed voice bypass cooldowns; previews and spontaneous voice
   assert.equal(f.requests.filter((r) => r.url.endsWith("/speakers")).length, 1);
   f.advance(585_000);
   assert.ok(await f.service.dispatch({ messages: ["早安"], send }));
+});
+
+test("greeting speech follows delivered personalized text and remembers only successful deliveries", async () => {
+  const inputs: Parameters<VoiceServiceDependencies["generateGreeting"]>[0][] = [];
+  const f = fixture({
+    generateGreeting: async (input) => {
+      inputs.push(input);
+      return {
+        text: `おはよう。絵を描く時間も楽しんでね。${inputs.length}`,
+        style: "ノーマル",
+        mode: "supplement",
+      };
+    },
+  });
+  const first = {
+    messages: ["画画辛苦啦，今天也留点时间给喜欢的创作喵，早安！"],
+    greeting: "morning" as const,
+    recipientKey: "alice",
+    requested: true,
+    send: async () => undefined,
+  };
+  assert.ok(await f.service.dispatch(first));
+  assert.deepEqual(inputs[0]?.messages, first.messages);
+  assert.deepEqual(inputs[0]?.recent, []);
+  // Generated speech supersedes a generic automatic send_voice greeting.
+  assert.ok(
+    await f.service.dispatch({
+      intent,
+      messages: ["早安，今天的画也慢慢来喵"],
+      recipientKey: "alice",
+      send: first.send,
+    }),
+  );
+  assert.ok(inputs[1]?.recent.includes("おはよう。絵を描く時間も楽しんでね。1"));
+  const failed = await f.service.dispatch({
+    ...first,
+    send: async () => {
+      throw new Error("delivery failed");
+    },
+  });
+  assert.equal(failed, null);
+  assert.ok(await f.service.dispatch({ ...first, recipientKey: "bob" }));
+  assert.ok(inputs[3]?.recent.includes("おはよう。絵を描く時間も楽しんでね。1"));
+  assert.ok(!inputs[3]?.recent.includes("おはよう。絵を描く時間も楽しんでね。3"));
+});
+
+test("greeting generation skips disabled/cooling services and rejects repeated or invalid drafts", async () => {
+  let calls = 0;
+  const generateGreeting = async () => {
+    calls++;
+    return intent;
+  };
+  const send = async () => undefined;
+  const params = { messages: ["早安"], send };
+  assert.equal(await fixture({ url: "", generateGreeting }).service.dispatch(params), null);
+  assert.equal(calls, 0);
+  const f = fixture({ generateGreeting });
+  assert.ok(await f.service.dispatch(params));
+  assert.equal(await f.service.dispatch(params), null);
+  assert.equal(calls, 1);
+  assert.equal(await f.service.dispatch({ ...params, requested: true }), null);
+  assert.equal(calls, 2);
+  assert.equal(f.requests.filter((r) => r.url.includes("/audio_query?")).length, 1);
+  const invalid = fixture({
+    generateGreeting: async () => ({ ...intent, text: "中文" }),
+  });
+  assert.equal(await invalid.service.dispatch(params), null);
+  assert.equal(invalid.requests.length, 0);
+  const failed = fixture({
+    generateGreeting: async () => {
+      throw new Error("model failed");
+    },
+  });
+  assert.equal(await failed.service.dispatch(params), null);
+  assert.equal(failed.requests.length, 0);
+});
+
+test("shutdown aborts greeting generation before synthesis or delivery", async () => {
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const f = fixture({
+    generateGreeting: async ({ signal }) => {
+      started();
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      );
+      return intent;
+    },
+  });
+  const pending = f.service.dispatch({
+    messages: ["晚安"],
+    send: async () => assert.fail("cancelled"),
+  });
+  await ready;
+  f.service.close();
+  assert.equal(await pending, null);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.warnings(), 0);
+});
+
+test("explicit reading is not rewritten and stale greeting drafts never reach TTS", async () => {
+  const explicit = fixture({
+    generateGreeting: async () => assert.fail("explicit reading must stay unchanged"),
+  });
+  assert.ok(
+    await explicit.service.dispatch({
+      intent: { ...intent, text: "おやすみ。", mode: "repeat" },
+      messages: [],
+      requested: true,
+      repeatAllowed: true,
+      send: async () => undefined,
+    }),
+  );
+  assert.equal(new URL(explicit.requests[1]!.url).searchParams.get("text"), "おやすみ。");
+  let current = true;
+  const stale = fixture({
+    generateGreeting: async () => {
+      current = false;
+      return intent;
+    },
+  });
+  assert.equal(
+    await stale.service.dispatch({
+      messages: ["早安"],
+      canSend: () => current,
+      send: async () => assert.fail("stale greeting"),
+    }),
+    null,
+  );
+  assert.equal(stale.requests.length, 0);
 });
 
 test("disabled, invalid, missing model/style, failed delivery and HTTP errors never claim success", async () => {

@@ -65,7 +65,8 @@ import {
   readTelegramFile,
   type TelegramAttachment,
 } from "../libs/telegram-files.js";
-import { groupRuntime } from "../libs/group-runtime.js";
+import { groupRuntime, type IngestMessageInput } from "../libs/group-runtime.js";
+import { createRuntimeAdminResolver } from "./runtime-admin.js";
 import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
 import { getDismissRetryCount } from "./ai-dispatch.js";
@@ -756,6 +757,7 @@ async function sendAiMessages(
     let failure: "synthesis" | "delivery" | undefined;
     const voiceMarker = await (dependencies.dispatchVoice ?? voiceService.dispatch)({
       ...(params.voice ? { intent: params.voice } : {}),
+      ...(ctx.from ? { recipientKey: String(ctx.from.id) } : {}),
       messages: sentMessages,
       repeatAllowed,
       requested,
@@ -1542,6 +1544,31 @@ export function setupHandlers(
   const botUsername = botInfo.username || config.botUsername;
   const botId = botInfo.id;
   setupBotRuleHandlers(bot);
+  const isRuntimeAdmin = createRuntimeAdminResolver(bot.api, {
+    groupId: config.tgGroupId,
+    adminUid: config.tgAdminUid,
+  });
+
+  async function ingestGroupMessage(ctx: BotContext, input: IngestMessageInput) {
+    const message = ctx.msg!;
+    const decision = await dependencies.runtime.ingestUserMessage({
+      ...input,
+      isAdmin: input.triggered ? await isRuntimeAdmin(message) : false,
+    });
+    if (decision.abuseNoticeSeconds !== undefined) {
+      await dependencies
+        .replyAndTrack(
+          ctx,
+          `同一个请求短时间重复叫猫太多次了，先等 ${decision.abuseNoticeSeconds} 秒再叫猫喵；正常聊天和分享文件不受影响。`,
+          message.message_id,
+          false,
+        )
+        .catch((err: unknown) => {
+          logger.warn({ err, messageId: message.message_id }, "harassment cooldown notice failed");
+        });
+    }
+    return decision;
+  }
 
   async function queueCommand(
     ctx: BotContext,
@@ -1818,6 +1845,22 @@ export function setupHandlers(
     const entities = [...(msg.entities ?? []), ...(msg.caption_entities ?? [])];
 
     if (matchCommand(entities, rawText, "/nighty", botUsername)) {
+      const sender = getMessageSender(msg);
+      const decision = await ingestGroupMessage(ctx, {
+        chatId: config.tgGroupId,
+        messageId: msg.message_id,
+        updateId: ctx.update.update_id,
+        kind: "command",
+        sourceText: rawText,
+        uid: sender.uid,
+        name: sender.name,
+        text: rawText,
+        mediaRefs: [],
+        urls: [],
+        triggered: true,
+        ts: Date.now(),
+      });
+      if (!decision.allowAiTrigger) return;
       const user = await dependencies
         .getOrCreateUser(from.id.toString(), from.first_name)
         .catch((err: unknown) => {
@@ -1885,11 +1928,12 @@ export function setupHandlers(
           },
           dependencies.recentMedia,
         );
-        const runtimeDecision = await dependencies.runtime.ingestUserMessage({
+        const runtimeDecision = await ingestGroupMessage(ctx, {
           chatId: config.tgGroupId,
           messageId: msg.message_id,
           updateId: ctx.update.update_id,
           kind: "command",
+          sourceText: rawText,
           uid: sender.uid,
           name: displayName,
           ...(sender.username ? { username: sender.username } : {}),
@@ -2017,7 +2061,7 @@ export function setupHandlers(
         logger.warn({ err, messageId: msg.message_id }, "wordcloud: persist group message failed");
       });
     }
-    const runtimeDecision = await dependencies.runtime.ingestUserMessage({
+    const runtimeDecision = await ingestGroupMessage(ctx, {
       chatId: config.tgGroupId,
       messageId: msg.message_id,
       updateId: ctx.update.update_id,
@@ -2323,7 +2367,7 @@ export function setupHandlers(
       urls,
       ...(replyToInfo ? { replyToInfo } : {}),
     });
-    const runtimeDecision = await dependencies.runtime.ingestUserMessage({
+    const runtimeDecision = await ingestGroupMessage(ctx, {
       chatId: config.tgGroupId,
       messageId: msg.message_id,
       updateId: ctx.update.update_id,

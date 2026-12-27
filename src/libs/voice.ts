@@ -82,15 +82,24 @@ export function isVoiceRequest(text: string): boolean {
   );
 }
 
-export function greetingVoice(messages: string[]): VoiceIntent | undefined {
+export type GreetingKind = "morning" | "night";
+export interface GreetingVoiceInput {
+  kind: GreetingKind;
+  messages: string[];
+  recent: string[];
+  signal: AbortSignal;
+}
+
+export function greetingVoice(
+  messages: string[],
+): { kind: GreetingKind; style: VoiceIntent["style"] } | undefined {
   const text = messages.join("\n");
   if (/^(?:[^\n]{1,20}[，,：:]\s*)?(?:晚安|おやすみ)/mu.test(text))
-    return { text: "おやすみにゃ。いい夢を見てね。", style: "ねむたい", mode: "supplement" };
+    return { kind: "night", style: "ねむたい" };
   if (/^(?:[^\n]{1,20}[，,：:]\s*)?(?:早安|早上好|おはよう)/mu.test(text))
     return {
-      text: "おはようにゃ。今日も一緒にがんばろうね。",
+      kind: "morning",
       style: "ノーマル",
-      mode: "supplement",
     };
   return undefined;
 }
@@ -242,6 +251,7 @@ export async function encodeVoice(
 }
 
 export interface VoiceServiceDependencies {
+  generateGreeting: (input: GreetingVoiceInput) => Promise<VoiceIntent>;
   url: string;
   fetch: typeof fetch;
   encode: (wav: Buffer, signal: AbortSignal) => Promise<Buffer>;
@@ -251,6 +261,10 @@ export interface VoiceServiceDependencies {
 
 export function createVoiceService(overrides: Partial<VoiceServiceDependencies> = {}) {
   const deps: VoiceServiceDependencies = {
+    generateGreeting: async (input) => {
+      const { generateGreetingVoice } = await import("./ai.js");
+      return generateGreetingVoice(input);
+    },
     url: config.aivisSpeechUrl,
     fetch: globalThis.fetch,
     encode: encodeVoice,
@@ -263,6 +277,8 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
   let lastPreview = -Infinity;
   let lastSupplement = -Infinity;
   let styles: z.infer<typeof speakersSchema>[number]["styles"] | undefined;
+  const greetingHistory = new Map<string, string[]>();
+  const recentGreetings: string[] = [];
 
   async function synthesize(intent: VoiceIntent, signal: AbortSignal): Promise<VoiceAudio> {
     const request = async (path: string, max: number, init?: RequestInit) => {
@@ -304,6 +320,8 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
     },
     async dispatch(params: {
       intent?: VoiceIntent;
+      greeting?: GreetingKind;
+      recipientKey?: string;
       messages: string[];
       repeatAllowed?: boolean;
       requested?: boolean;
@@ -319,20 +337,26 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
       };
       if (shutdown.signal.aborted || params.signal?.aborted) return null;
       if (!deps.url) return params.requested ? skip("disabled") : null;
-      const selected = params.intent ?? greetingVoice(params.messages);
-      if (!selected) return params.requested ? skip("no_intent") : null;
+      const greeting = params.greeting ?? greetingVoice(params.messages)?.kind;
+      const dynamicGreeting =
+        greeting !== undefined &&
+        !params.preview &&
+        params.intent?.mode !== "repeat" &&
+        (!params.intent || !params.requested);
+      if (!params.intent && !dynamicGreeting) return params.requested ? skip("no_intent") : null;
       const time = deps.now();
       if (busy) return skip("busy");
       if (params.preview && time - lastPreview < 15_000) return skip("preview_cooldown");
       if (!params.preview && !params.requested && time - lastSupplement < 600_000)
         return skip("supplement_cooldown");
-      let intent: VoiceIntent;
-      try {
-        intent = validateVoice(selected);
-      } catch {
-        return skip("invalid_intent");
+      if (!dynamicGreeting) {
+        try {
+          validateVoice(params.intent);
+        } catch {
+          return skip("invalid_intent");
+        }
       }
-      if (!params.messages.length && !(intent.mode === "repeat" && params.repeatAllowed))
+      if (!params.messages.length && !(params.intent?.mode === "repeat" && params.repeatAllowed))
         return skip("missing_text");
       if (params.canSend?.() === false) return null;
       busy = true;
@@ -345,11 +369,37 @@ export function createVoiceService(overrides: Partial<VoiceServiceDependencies> 
       ]);
       let stage: "synthesis" | "delivery" = "synthesis";
       try {
+        const historyKey = `${params.recipientKey ?? "group"}:${greeting ?? "other"}`;
+        const recent = [
+          ...new Set([...(greetingHistory.get(historyKey) ?? []), ...recentGreetings]),
+        ];
+        const selected = dynamicGreeting
+          ? await deps.generateGreeting({
+              kind: greeting,
+              messages: params.messages,
+              recent,
+              signal,
+            })
+          : params.intent;
+        const intent = validateVoice(selected);
+        if (dynamicGreeting && recent.includes(intent.text)) throw new Error("重复的问候语音");
+        signal.throwIfAborted();
+        if (params.canSend?.() === false) return null;
         const audio = await synthesize(intent, signal);
         signal.throwIfAborted();
         if (params.canSend?.() === false) return null;
         stage = "delivery";
         await params.send(audio, signal);
+        signal.throwIfAborted();
+        if (greeting && !params.preview && intent.mode === "supplement") {
+          const previous = greetingHistory.get(historyKey) ?? [];
+          greetingHistory.delete(historyKey);
+          greetingHistory.set(historyKey, [...previous, intent.text].slice(-3));
+          if (greetingHistory.size > 128)
+            greetingHistory.delete(greetingHistory.keys().next().value!);
+          recentGreetings.push(intent.text);
+          if (recentGreetings.length > 8) recentGreetings.shift();
+        }
         return `[日语语音・${intent.style}] ${intent.text}`;
       } catch {
         styles = undefined;

@@ -60,15 +60,16 @@ Additional optional envs with defaults:
   `RUNTIME_QUIET_WINDOW_MS` (30000),
   `RUNTIME_HOT_CHAT_THRESHOLD` (10),
   `RUNTIME_QUIET_DURATION_MS` (180000),
-  `RUNTIME_USER_BURST_THRESHOLD` (8),
+  `RUNTIME_USER_BURST_WINDOW_MS` (30000),
+  `RUNTIME_USER_BURST_THRESHOLD` (8; cooldown only after exceeding this many identical explicit requests),
   `RUNTIME_USER_COOLDOWN_MS` (60000),
-  `RUNTIME_URL_FLOOD_THRESHOLD` (3),
-  `RUNTIME_MEDIA_FLOOD_THRESHOLD` (5),
-  `RUNTIME_MEDIA_FLOOD_COOLDOWN_MS` (300000),
   `RUNTIME_MAX_CONTEXT_EST_TOKENS` (12000),
   `RUNTIME_WORKING_WINDOW_EST_TOKENS` (4000),
   `RUNTIME_MAX_RECENT_EVENTS` (120),
   `RUNTIME_RETAIN_RECENT_EVENTS` (40)
+- Harassment detection counts only repeated explicit bot triggers, normalizing case, whitespace and punctuation while distinguishing attachments, URLs and reply targets. Ordinary chat, diverse requests and bulk media/link sharing never cause cooldowns or disable search/media tools. A new cooldown sends one notice; further triggers do not extend it, and ordinary sharing remains accepted.
+- The configured admin, Telegram group owner/admins and anonymous admins sending as the group are exempt. Telegram admin identities are cached for 60 seconds; lookup failure skips only harassment checks for 15 seconds, never granting command permissions. Delivery deduplication, file safety and existing task budgets remain unchanged.
+- Legacy `RUNTIME_DUPLICATE_TEXT_WINDOW_MS`, `RUNTIME_URL_FLOOD_*` and `RUNTIME_MEDIA_FLOOD_*` settings remain readable for compatibility but no longer restrict messages or tools.
 - `PROACTIVE_CHECK_INTERVAL_MS`, `PROACTIVE_WINDOW_MS`, `PROACTIVE_MESSAGE_DELAY_MS`,
   `PROACTIVE_MAX_FAILURES`, `PROACTIVE_COOLDOWN_HIGH_MS`,
   `PROACTIVE_COOLDOWN_MEDIUM_MS`, `PROACTIVE_COOLDOWN_LOW_MS`,

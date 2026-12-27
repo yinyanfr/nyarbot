@@ -75,14 +75,7 @@ test("only delivered nighty/wake-up greeting text schedules supplementary voice"
   await setup.run(setup.ctx, morning, 8, true, "morning_greeting");
   await setup.run(setup.ctx, "普通消息", 9);
   assert.deepEqual(scheduled, ["晚安安", morning]);
-  assert.deepEqual(intents, [
-    { text: "おやすみにゃ。いい夢を見てね。", style: "ねむたい", mode: "supplement" },
-    {
-      text: "おはようにゃ。今日も一緒にがんばろうね。",
-      style: "ノーマル",
-      mode: "supplement",
-    },
-  ]);
+  assert.deepEqual(intents, ["night", "morning"]);
   const failed = fixture(async () => {
     throw new Error("network");
   });

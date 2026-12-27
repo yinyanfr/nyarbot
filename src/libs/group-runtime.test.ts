@@ -334,57 +334,137 @@ test("runtime history retains quoted sender identity instead of only quoted text
   assert.match(context.recentEventsText, /reply_to_message_id=19 reply_to_text="你好"/);
 });
 
-test("applies duplicate-text and burst cooldown gates per user", async () => {
+test("only repeated explicit requests cause a fixed cooldown and one notice", async () => {
   const harness = createHarness();
-  await harness.runtime.ingestUserMessage(input({ messageId: 1, ts: 1_000 }));
-  const repeated = await harness.runtime.ingestUserMessage(input({ messageId: 2, ts: 1_010 }));
-  assert.equal(repeated.ignoredReason, "duplicate_text");
-  await harness.runtime.ingestUserMessage(input({ messageId: 3, text: "two", ts: 1_020 }));
-  await harness.runtime.ingestUserMessage(input({ messageId: 4, text: "three", ts: 1_030 }));
+  for (let index = 0; index < 3; index++) {
+    const decision = await harness.runtime.ingestUserMessage(
+      input({ messageId: index + 1, text: index === 1 ? "HELLO！" : "hello", ts: 1_000 + index }),
+    );
+    assert.equal(decision.allowAiTrigger, true);
+    assert.equal(decision.abuseNoticeSeconds, undefined);
+  }
   const burst = await harness.runtime.ingestUserMessage(
-    input({ messageId: 5, text: "four", ts: 1_040 }),
+    input({ messageId: 4, text: "h e l l o", ts: 1_040 }),
   );
-  assert.equal(burst.ignoredReason, "user_rate_limited");
+  assert.equal(burst.ignoredReason, "repeated_bot_requests");
+  assert.equal(burst.abuseNoticeSeconds, 1);
+  assert.equal(burst.allowAiTrigger, false);
   const cooldown = await harness.runtime.ingestUserMessage(
-    input({ messageId: 6, text: "five", ts: 1_101 }),
+    input({ messageId: 5, text: "different request", ts: 1_099 }),
   );
-  assert.equal(cooldown.ignoredReason, "user_rate_limited");
-  const recovered = await harness.runtime.ingestUserMessage(
-    input({ messageId: 7, text: "six", ts: 1_201 }),
-  );
-  assert.equal(recovered.accepted, true);
+  assert.equal(cooldown.ignoredReason, "repeated_bot_requests");
+  assert.equal(cooldown.abuseNoticeSeconds, undefined);
+  const recovered = await harness.runtime.ingestUserMessage(input({ messageId: 6, ts: 1_100 }));
+  assert.equal(recovered.allowAiTrigger, true);
   const otherUser = await harness.runtime.ingestUserMessage(
     input({ messageId: 8, uid: "u2", text: "hello", ts: 1_041 }),
   );
   assert.equal(otherUser.accepted, true);
 });
 
-test("disables URL and media tools at flood thresholds and recovers after cooldown", async () => {
+test("batch sharing music, pictures and links never limits a later explicit request", async () => {
   const harness = createHarness();
-  const first = await harness.runtime.ingestUserMessage(
-    input({ messageId: 1, text: "one", urls: ["a", "b", "c"], ts: 1_000 }),
-  );
-  assert.equal(first.allowWebSearch, false);
-  assert.match(first.lateBindingStatus, /url_flood_search_disabled/);
-  const mediaFlood = await harness.runtime.ingestUserMessage(
+  for (let index = 0; index < 50; index++) {
+    const shared = await harness.runtime.ingestUserMessage(
+      input({
+        messageId: index,
+        triggered: false,
+        text: "same caption",
+        mediaRefs: [{ type: index % 2 ? "audio" : "image", fileId: `${index}` }],
+        urls: ["a", "b", "c", "d"],
+        ts: 1_000 + index,
+      }),
+    );
+    assert.equal(shared.accepted, true);
+    assert.equal(shared.allowMediaTools, true);
+    assert.equal(shared.allowWebSearch, true);
+  }
+  const ping = await harness.runtime.ingestUserMessage(
     input({
-      messageId: 2,
-      text: "two",
-      mediaRefs: [
-        { type: "photo", fileId: "1" },
-        { type: "photo", fileId: "2" },
-        { type: "photo", fileId: "3" },
-      ],
-      ts: 1_001,
+      messageId: 51,
+      text: "@test_bot 该听歌啦",
+      mediaRefs: [{ type: "audio", source: "reply_to", fileId: "one-song" }],
+      ts: 1_050,
     }),
   );
-  assert.equal(mediaFlood.allowMediaTools, false);
-  assert.match(mediaFlood.lateBindingStatus, /media_flood_describe_disabled/);
-  const recovered = await harness.runtime.ingestUserMessage(
-    input({ messageId: 3, text: "three", ts: 1_202 }),
+  assert.equal(ping.allowAiTrigger, true);
+  assert.equal(ping.allowWebSearch, true);
+  assert.equal(ping.allowMediaTools, true);
+  assert.doesNotMatch(ping.lateBindingStatus, /flood|ignored=/);
+});
+
+test("distinct requests, attachments and reply targets are not repeated harassment", async () => {
+  for (const variant of ["text", "media", "reply"] as const) {
+    const harness = createHarness();
+    for (let index = 0; index < 20; index++) {
+      const decision = await harness.runtime.ingestUserMessage(
+        input({
+          messageId: index,
+          text: variant === "text" ? `request ${index}` : "看看这个",
+          ...(variant === "media"
+            ? { mediaRefs: [{ type: "image", fileId: `file-${index}` }] }
+            : {}),
+          ...(variant === "reply"
+            ? { replyTo: { uid: "bot", name: "cat", text: "reply", messageId: index } }
+            : {}),
+          ts: 1_000 + index,
+        }),
+      );
+      assert.equal(decision.allowAiTrigger, true, variant);
+    }
+  }
+});
+
+test("admins bypass harassment gates, including an already active cooldown", async () => {
+  const harness = createHarness();
+  for (let index = 0; index < 4; index++) {
+    await harness.runtime.ingestUserMessage(input({ messageId: index, ts: 1_000 + index }));
+  }
+  for (let index = 4; index < 30; index++) {
+    const decision = await harness.runtime.ingestUserMessage(
+      input({ messageId: index, ts: 1_000 + index, isAdmin: true }),
+    );
+    assert.equal(decision.allowAiTrigger, true);
+    assert.equal(decision.abuseNoticeSeconds, undefined);
+  }
+  const duplicate = await harness.runtime.ingestUserMessage(
+    input({ messageId: 29, ts: 1_030, isAdmin: true }),
   );
-  assert.equal(recovered.allowWebSearch, true);
-  assert.equal(recovered.allowMediaTools, true);
+  assert.equal(duplicate.ignoredReason, "duplicate_message");
+});
+
+test("ordinary chat and sharing stay accepted during cooldown; duplicates do not add strikes", async () => {
+  const harness = createHarness();
+  for (let index = 0; index < 20; index++) {
+    await harness.runtime.ingestUserMessage(input({ messageId: 1, ts: 1_000 + index }));
+  }
+  for (let index = 2; index < 4; index++) {
+    assert.equal(
+      (await harness.runtime.ingestUserMessage(input({ messageId: index, ts: 1_020 + index })))
+        .allowAiTrigger,
+      true,
+    );
+  }
+  assert.equal(
+    (await harness.runtime.ingestUserMessage(input({ messageId: 4, ts: 1_024 }))).allowAiTrigger,
+    false,
+  );
+  const chat = await harness.runtime.ingestUserMessage(
+    input({ messageId: 5, triggered: false, ts: 1_025 }),
+  );
+  assert.equal(chat.accepted, true);
+  assert.equal(chat.allowMediaTools, true);
+  assert.equal(chat.allowWebSearch, true);
+});
+
+test("old repeated requests expire without leaving a penalty", async () => {
+  const harness = createHarness();
+  for (let index = 0; index < 12; index++) {
+    const decision = await harness.runtime.ingestUserMessage(
+      input({ messageId: index, ts: 1_000 + index * 101 }),
+    );
+    assert.equal(decision.allowAiTrigger, true);
+  }
 });
 
 test("hot chat enters quiet mode, keeps explicit triggers eligible, and blocks proactive", async () => {

@@ -25,6 +25,7 @@ import {
   generateConversationCompaction,
   generateLoveResponse,
   generateMorningGreeting,
+  generateGreetingVoice,
   generateShockResponse,
   generateStrokeResponse,
   geminiDiaryModel,
@@ -992,6 +993,8 @@ describe("classification and lightweight generators", () => {
       const fake = scripted([
         (call) => {
           const prompt = String(call.prompt);
+          assert.match(String(call.system), /不要公开敏感隐私/);
+          assert.match(String(call.system), /当作今天仍然有效/);
           for (const entry of memories) assert.ok(prompt.includes(entry));
           assert.ok(!prompt.includes("不应默认加载的旧记忆"));
           return result("早呀");
@@ -1005,6 +1008,66 @@ describe("classification and lightweight generators", () => {
       assert.equal(await generateMorningGreeting(profile, fake.dependencies), "早呀");
       assert.deepEqual(profile.memories, ["不应默认加载的旧记忆"]);
     }
+  });
+
+  test("greeting voice uses delivered personal context without tools or new memory reads", async () => {
+    const signal = new AbortController().signal;
+    const rules = '<approved_bot_rules>[{"content":"不要催群友睡觉"}]</approved_bot_rules>';
+    const fake = scripted([
+      (call) => {
+        const prompt = JSON.parse(String(call.prompt));
+        assert.deepEqual(prompt.deliveredMessages, ["早安，今天也留点时间画画喵"]);
+        assert.deepEqual(prompt.recentDeliveredVoice, ["おはよう。いい朝だね。"]);
+        assert.equal(call.abortSignal, signal);
+        assert.equal(call.model, models.replyDeepseekFlash);
+        assert.equal(call.maxRetries, 0);
+        assert.equal(call.tools, undefined);
+        assert.match(String(call.system), /不额外添加事实、隐私/);
+        assert.ok(String(call.system).includes(rules));
+        assert.ok(!String(call.prompt).includes(rules));
+        return result("おはよう。今日も絵を描く時間を楽しんでね。");
+      },
+    ]);
+    fake.dependencies.buildBotRulesContext = () => rules;
+    fake.dependencies.recallUserMemories = async () => assert.fail("no extra memory retrieval");
+    assert.deepEqual(
+      await generateGreetingVoice(
+        {
+          kind: "morning",
+          messages: ["早安，今天也留点时间画画喵"],
+          recent: ["おはよう。いい朝だね。"],
+          signal,
+        },
+        fake.dependencies,
+      ),
+      {
+        text: "おはよう。今日も絵を描く時間を楽しんでね。",
+        style: "ノーマル",
+        mode: "supplement",
+      },
+    );
+    const night = scripted([
+      (call) => {
+        assert.ok(String(call.system).includes(rules));
+        return result("おやすみ。また話そうね。");
+      },
+    ]);
+    night.dependencies.buildBotRulesContext = () => rules;
+    assert.equal(
+      (
+        await generateGreetingVoice(
+          { kind: "night", messages: ["晚安"], recent: [], signal },
+          night.dependencies,
+        )
+      ).style,
+      "ねむたい",
+    );
+    await assert.rejects(
+      generateGreetingVoice(
+        { kind: "morning", messages: ["早安"], recent: [], signal },
+        scripted([() => result("中文")]).dependencies,
+      ),
+    );
   });
 
   test("morning memory filtering does not backfill older entries", async () => {

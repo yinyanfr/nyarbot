@@ -102,6 +102,8 @@ export interface GroupRuntimeState {
 }
 
 export interface IngestMessageInput {
+  /** Trusted handler decision; never inferred from message content. */
+  isAdmin?: boolean;
   sourceText?: string;
   sourceEligible?: boolean;
   chatId: string;
@@ -121,6 +123,7 @@ export interface IngestMessageInput {
 }
 
 export interface IngestDecision {
+  abuseNoticeSeconds?: number;
   accepted: boolean;
   ignoredReason?: string;
   allowAiTrigger: boolean;
@@ -137,12 +140,8 @@ export interface RuntimeContext {
 }
 
 interface UserRuntimeStats {
-  recentMessageTs: number[];
-  recentUrlTs: number[];
-  recentMediaTs: number[];
+  recentRequests: Map<string, number[]>;
   cooldownUntilMs: number;
-  mediaDisabledUntilMs: number;
-  recentTextByText: Map<string, number>;
 }
 
 interface ScheduledTurn {
@@ -161,6 +160,25 @@ const COMMAND_QUEUE_TTL_MS = 60_000;
 
 function pruneOlderThan(values: number[], cutoff: number): number[] {
   return values.filter((value) => value >= cutoff);
+}
+
+function requestSignature(input: IngestMessageInput): string {
+  const text = (input.sourceText ?? input.text)
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\p{Z}\p{C}\s]+/gu, "");
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        text,
+        media: input.mediaRefs.map((ref) => `${ref.type}:${ref.fileId}`).sort(),
+        urls: [...input.urls].sort(),
+        reply: input.replyTo
+          ? [input.replyTo.uid, input.replyTo.messageId, input.replyTo.text]
+          : null,
+      }),
+    )
+    .digest("hex");
 }
 
 function estimateTokens(text: string): number {
@@ -360,52 +378,39 @@ class SingleGroupRuntime {
       this.messageContentSignatures.set(contentKey, { signature: contentSignature, ts: now });
     }
 
-    const stats = this.getUserStats(input.uid);
-    stats.recentMessageTs = pruneOlderThan(
-      [...stats.recentMessageTs, now],
-      now - this.dependencies.config.runtimeUserBurstWindowMs,
-    );
-    stats.recentUrlTs = pruneOlderThan(
-      [...stats.recentUrlTs, ...input.urls.map(() => now)],
-      now - this.dependencies.config.runtimeUrlFloodWindowMs,
-    );
-    stats.recentMediaTs = pruneOlderThan(
-      [...stats.recentMediaTs, ...input.mediaRefs.map(() => now)],
-      now - this.dependencies.config.runtimeMediaFloodWindowMs,
-    );
-
-    const normalizedText = input.text.trim();
-    if (!ignoredReason && normalizedText) {
-      const lastSameTextTs = stats.recentTextByText.get(normalizedText);
-      if (
-        lastSameTextTs &&
-        now - lastSameTextTs <= this.dependencies.config.runtimeDuplicateTextWindowMs
-      ) {
-        ignoredReason = "duplicate_text";
+    let abuseNoticeSeconds: number | undefined;
+    if (!ignoredReason && input.triggered && !input.isAdmin) {
+      const stats = this.getUserStats(input.uid);
+      if (stats.cooldownUntilMs > now) {
+        ignoredReason = "repeated_bot_requests";
+      } else {
+        for (const [key, timestamps] of stats.recentRequests) {
+          const recent = pruneOlderThan(
+            timestamps,
+            now - this.dependencies.config.runtimeUserBurstWindowMs,
+          );
+          if (recent.length) stats.recentRequests.set(key, recent);
+          else stats.recentRequests.delete(key);
+        }
+        const key = requestSignature(input);
+        const timestamps = [...(stats.recentRequests.get(key) ?? []), now];
+        stats.recentRequests.set(key, timestamps);
+        // Bound bookkeeping without treating diverse requests as abuse.
+        if (stats.recentRequests.size > 128) {
+          stats.recentRequests.delete(stats.recentRequests.keys().next().value!);
+        }
+        if (timestamps.length > this.dependencies.config.runtimeUserBurstThreshold) {
+          stats.cooldownUntilMs = now + this.dependencies.config.runtimeUserCooldownMs;
+          stats.recentRequests.clear();
+          ignoredReason = "repeated_bot_requests";
+          abuseNoticeSeconds = Math.ceil(this.dependencies.config.runtimeUserCooldownMs / 1000);
+        }
       }
-      stats.recentTextByText.set(normalizedText, now);
-      for (const [text, ts] of stats.recentTextByText) {
-        if (now - ts > this.dependencies.config.runtimeDuplicateTextWindowMs)
-          stats.recentTextByText.delete(text);
-      }
     }
 
-    if (
-      !ignoredReason &&
-      stats.recentMessageTs.length > this.dependencies.config.runtimeUserBurstThreshold
-    ) {
-      stats.cooldownUntilMs = now + this.dependencies.config.runtimeUserCooldownMs;
-      ignoredReason = "user_rate_limited";
-    } else if (!ignoredReason && stats.cooldownUntilMs > now) {
-      ignoredReason = "user_rate_limited";
-    }
-
-    const allowWebSearch =
-      stats.recentUrlTs.length <= this.dependencies.config.runtimeUrlFloodThreshold;
-    if (stats.recentMediaTs.length > this.dependencies.config.runtimeMediaFloodThreshold) {
-      stats.mediaDisabledUntilMs = now + this.dependencies.config.runtimeMediaFloodCooldownMs;
-    }
-    const allowMediaTools = stats.mediaDisabledUntilMs <= now;
+    // Sharing media/links is not harassment. Per-task safety budgets still apply.
+    const allowWebSearch = true;
+    const allowMediaTools = true;
 
     this.recentRealUserEvents.push(now);
     while (
@@ -422,11 +427,7 @@ class SingleGroupRuntime {
     }
 
     const quiet = this.state.quietUntilMs > now;
-    const allowAiTrigger =
-      input.triggered &&
-      !ignoredReason &&
-      (!quiet || input.triggered) &&
-      stats.cooldownUntilMs <= now;
+    const allowAiTrigger = input.triggered && !ignoredReason && (!quiet || input.triggered);
 
     const event: RuntimeEventRecord = {
       ...(input.sourceText !== undefined ? { sourceText: input.sourceText } : {}),
@@ -457,11 +458,10 @@ class SingleGroupRuntime {
     const disabledReasons: string[] = [];
     if (quiet)
       disabledReasons.push(`quiet_mode_until=${new Date(this.state.quietUntilMs).toISOString()}`);
-    if (!allowWebSearch) disabledReasons.push("url_flood_search_disabled");
-    if (!allowMediaTools) disabledReasons.push("media_flood_describe_disabled");
     if (ignoredReason) disabledReasons.push(`ignored=${ignoredReason}`);
 
     return {
+      ...(abuseNoticeSeconds !== undefined ? { abuseNoticeSeconds } : {}),
       accepted: !ignoredReason,
       ...(ignoredReason ? { ignoredReason } : {}),
       allowAiTrigger,
@@ -756,12 +756,8 @@ class SingleGroupRuntime {
     let stats = this.userStats.get(uid);
     if (!stats) {
       stats = {
-        recentMessageTs: [],
-        recentUrlTs: [],
-        recentMediaTs: [],
+        recentRequests: new Map(),
         cooldownUntilMs: 0,
-        mediaDisabledUntilMs: 0,
-        recentTextByText: new Map(),
       };
       this.userStats.set(uid, stats);
     }

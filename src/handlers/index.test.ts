@@ -25,6 +25,8 @@ interface FixtureOptions {
   allowAiTrigger?: boolean;
   accepted?: boolean;
   ignoredReason?: string;
+  abuseNoticeSeconds?: number;
+  telegramAdminIds?: number[];
   user?: User;
   overrides?: Partial<HandlerDependencies>;
 }
@@ -109,6 +111,9 @@ function fixture(options: FixtureOptions = {}) {
           allowWebSearch: true,
           allowMediaTools: true,
           ...(options.ignoredReason ? { ignoredReason: options.ignoredReason } : {}),
+          ...(options.abuseNoticeSeconds !== undefined
+            ? { abuseNoticeSeconds: options.abuseNoticeSeconds }
+            : {}),
         };
       },
       schedulePassiveTurn: (turn: { label: string; execute(): Promise<void> }) =>
@@ -129,6 +134,15 @@ function fixture(options: FixtureOptions = {}) {
   } as unknown as HandlerDependencies;
   setupHandlers(bot, { id: 99, username: "test_bot" }, dependencies);
   bot.api.config.use(async (_prev, method, payload) => {
+    if (method === "getChatAdministrators") {
+      return {
+        ok: true,
+        result: (options.telegramAdminIds ?? []).map((id) => ({
+          status: "administrator",
+          user: { id, is_bot: false, first_name: "admin" },
+        })),
+      } as never;
+    }
     apiCalls.push({ method, payload: payload as Record<string, unknown> });
     return {
       ok: true,
@@ -326,6 +340,59 @@ test("Telegram handler honors runtime AI rejection", async () => {
   );
   assert.equal(setup.ingested.length, 1);
   assert.equal(setup.scheduled.length, 0);
+});
+
+test("normal, edited and command paths pass trusted admin exemptions to runtime", async () => {
+  const setup = fixture({ telegramAdminIds: [2] });
+  await setup.bot.handleUpdate(update({ replyToBot: true }));
+  await setup.bot.handleUpdate(
+    editedUpdate({
+      updateId: 2,
+      text: "@test_bot changed",
+      entities: [{ type: "mention", offset: 0, length: 9 }],
+    }),
+  );
+  await setup.bot.handleUpdate(
+    update({
+      updateId: 3,
+      text: "/roll 1d6",
+      entities: [{ type: "bot_command", offset: 0, length: 5 }],
+    }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(setup.ingested.length, 3);
+  for (const event of setup.ingested) assert.equal((event as { isAdmin: boolean }).isAdmin, true);
+  // Runtime exemption must not confer privileged command access.
+  await setup.bot.handleUpdate(
+    update({
+      updateId: 4,
+      text: "/status",
+      entities: [{ type: "bot_command", offset: 0, length: 7 }],
+    }),
+  );
+  assert.match(String(setup.replies.at(-1)?.[1]), /主人/);
+});
+
+test("new cooldown sends a deterministic notice on normal and edited paths", async () => {
+  for (const edited of [false, true]) {
+    const setup = fixture({
+      allowAiTrigger: false,
+      accepted: false,
+      ignoredReason: "repeated_bot_requests",
+      abuseNoticeSeconds: 60,
+    });
+    const params = {
+      text: "@test_bot repeat",
+      entities: [{ type: "mention" as const, offset: 0, length: 9 }],
+    };
+    await setup.bot.handleUpdate(edited ? editedUpdate(params) : update(params));
+    assert.equal(setup.replies.length, 1);
+    assert.match(String(setup.replies[0]?.[1]), /同一个请求.*60 秒/);
+    assert.equal(setup.scheduled.length, 0);
+  }
+  const active = fixture({ allowAiTrigger: false, ignoredReason: "repeated_bot_requests" });
+  await active.bot.handleUpdate(update({ replyToBot: true }));
+  assert.equal(active.replies.length, 0);
 });
 
 test("public commands reply and short-circuit AI dispatch", async (t) => {
@@ -968,6 +1035,85 @@ test("nighty uses the saved nickname and contains timestamp persistence rejectio
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(String(setup.replies[0]?.[1]), /晚安安，大姐姐/);
   assert.equal(setup.replies[0]?.[4], "command_nighty");
+});
+
+test("blocked nighty neither replies with a greeting nor schedules voice or updates sleep time", async () => {
+  const setup = fixture({
+    allowAiTrigger: false,
+    accepted: false,
+    ignoredReason: "repeated_bot_requests",
+    abuseNoticeSeconds: 60,
+    overrides: {
+      getOrCreateUser: async () => assert.fail("blocked nighty should not load a user"),
+      setNightyTimestamp: async () => assert.fail("blocked nighty should not update sleep time"),
+    },
+  });
+  await setup.bot.handleUpdate(
+    update({ text: "/nighty", entities: [{ type: "bot_command", offset: 0, length: 7 }] }),
+  );
+  assert.equal(setup.ingested.length, 1);
+  assert.equal((setup.ingested[0] as { triggered: boolean }).triggered, true);
+  assert.equal(setup.replies.length, 1);
+  assert.match(String(setup.replies[0]?.[1]), /60 秒/);
+  assert.notEqual(setup.replies[0]?.[4], "command_nighty");
+  assert.equal(setup.scheduled.length, 0);
+});
+
+test("nighty repetition is gated before voice generation and admins remain exempt", async () => {
+  const { createGroupRuntime } = await import("../libs/group-runtime.js");
+  const { default: config } = await import("../configs/env.js");
+  for (const admin of [false, true]) {
+    let voiceJobs = 0;
+    let sleepWrites = 0;
+    let notices = 0;
+    const runtime = createGroupRuntime({
+      config: { ...config, runtimeUserBurstThreshold: 8, runtimeUserBurstWindowMs: 30_000 },
+      knowledgeSnapshot: () => ({ generation: 0, sourceFloorTs: 0 }),
+      activeEventDirectory: () => "",
+      appendRuntimeEvent: async () => undefined,
+      appendRuntimeEventAndAdvance: async () => undefined,
+      appendTurnRecord: async () => undefined,
+      commitRuntimeCompaction: async () => true,
+      generateConversationCompaction: async () => assert.fail("no compaction"),
+      loadRecentRuntimeEvents: async () => [],
+      loadRecentTurnRecords: async () => [],
+      loadRuntimeGroupState: async () => ({ summary: "", summaryCursorTs: 0, updatedAt: 0 }),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      now: Date.now,
+      setTimeout,
+      clearTimeout,
+      queueMicrotask,
+    });
+    const setup = fixture({
+      telegramAdminIds: admin ? [2] : [],
+      overrides: {
+        runtime,
+        replyAndTrack: async (_ctx, _text, _replyTo, _format, kind) => {
+          if (kind === "command_nighty") voiceJobs++;
+          else notices++;
+        },
+        setNightyTimestamp: async () => {
+          sleepWrites++;
+        },
+      },
+    });
+    try {
+      for (let index = 0; index < 12; index++) {
+        const incoming = update({
+          updateId: index + 1,
+          text: "/nighty",
+          entities: [{ type: "bot_command", offset: 0, length: 7 }],
+        }) as unknown as { message: { message_id: number } };
+        incoming.message.message_id = index + 100;
+        await setup.bot.handleUpdate(incoming as never);
+      }
+      assert.equal(voiceJobs, admin ? 12 : 8);
+      assert.equal(sleepWrites, admin ? 12 : 8);
+      assert.equal(notices, admin ? 0 : 1);
+    } finally {
+      await runtime.close();
+    }
+  }
 });
 
 test("nighty falls back to Telegram name when nickname is empty or lookup fails", async () => {
