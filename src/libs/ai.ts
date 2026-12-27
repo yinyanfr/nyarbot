@@ -41,6 +41,7 @@ import {
 import type { UserMemory } from "./user-memory.js";
 import { getStickerEmojis, getStickerFileId } from "./stickers.js";
 import { INCOMPLETE_TASK_REPLY, requiresTextReply } from "./reply-policy.js";
+import { prepareReplyMessages } from "./reply-compression.js";
 import { logger } from "./logger.js";
 import { getPersonaLabel } from "./persona.js";
 import type { User } from "../global.d.js";
@@ -1441,7 +1442,7 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       if (recallingThisStep)
         return "本步正在查询记忆；请先阅读工具结果，在下一步重新组织回复并调用 send_message。";
       sentMessages.push(text);
-      return "消息已发送 ✓";
+      return "消息已登记，回合结束后统一整理并发送 ✓";
     },
   });
 
@@ -2795,9 +2796,26 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
   }
 
   if (sentMessages.length > 0) {
+    const messages = await prepareReplyMessages(sentMessages, {
+      generateText: dependencies.generateText,
+      model: dependencies.models.replyDeepseekFlash,
+      botRules: dependencies.buildBotRulesContext(),
+      signal: abortSignal,
+      onUsage: (result) => {
+        const extra = extractUsage(result);
+        metrics.inputTokens = (metrics.inputTokens ?? 0) + (extra.inputTokens ?? 0);
+        metrics.outputTokens = (metrics.outputTokens ?? 0) + (extra.outputTokens ?? 0);
+        metrics.cachedInputTokens =
+          (metrics.cachedInputTokens ?? 0) + (extra.cachedInputTokens ?? 0);
+      },
+    });
+    abortSignal.throwIfAborted();
+    if (dependencies.knowledge.knowledgeSnapshot().generation !== knowledgeState.generation)
+      throw new Error("Conversation reset during reply compression");
+    metrics.latencyMs = Date.now() - startedAt;
     return {
       action: "send" as const,
-      messages: sentMessages,
+      messages,
       stickerFileId,
       ...(voice ? { voice } : {}),
       ...(outgoingImages.length ? { images: outgoingImages } : {}),
@@ -2861,7 +2879,7 @@ export async function rescueSendMessagesFromDraft(params: {
     }),
     execute: async ({ text }) => {
       messages.push(text);
-      return "消息已发送 ✓";
+      return "消息已登记，回合结束后统一整理并发送 ✓";
     },
   });
 
@@ -2885,9 +2903,15 @@ export async function rescueSendMessagesFromDraft(params: {
     return null;
   }
 
-  return messages.length > 0
+  const finalMessages = await prepareReplyMessages(messages, {
+    generateText: dependencies.generateText,
+    model: dependencies.models.replyDeepseekFlash,
+    botRules: dependencies.buildBotRulesContext(),
+    ...(params.abortSignal ? { signal: params.abortSignal } : {}),
+  });
+  return finalMessages.length > 0
     ? {
-        messages,
+        messages: finalMessages,
         toolCalls: messages.map((message) => ({
           name: "send_message",
           argsPreview: textPreview({ text: message }),

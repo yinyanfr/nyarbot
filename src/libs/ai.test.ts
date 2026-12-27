@@ -14,6 +14,7 @@ import type { UserMemory } from "./user-memory.js";
 import { MemoryBudgetExceededError } from "../services/user-memory.js";
 import { logger } from "./logger.js";
 import { INCOMPLETE_TASK_REPLY } from "./reply-policy.js";
+import { REPLY_COMPRESSION_FAILURE } from "./reply-compression.js";
 import {
   aiTestHelpers,
   classifyMessage,
@@ -130,6 +131,102 @@ async function runTool(call: GenerateCall, name: string, input: object = {}) {
 }
 
 afterEach(() => aiTestHelpers.clearSessionCaches());
+
+test("all queued send_message calls are compressed before returning a passive or proactive turn", async () => {
+  for (const uid of ["1", "proactive"]) {
+    const mock = scripted([
+      async (call) => {
+        // Parallel calls in one step must be collected before compression.
+        await Promise.all(
+          Array.from({ length: 20 }, (_, index) =>
+            runTool(call, "send_message", { text: `补充${index}` }),
+          ),
+        );
+        return result(
+          "",
+          Array.from({ length: 20 }, () => "send_message"),
+        );
+      },
+      (call) => {
+        assert.equal(call.tools, undefined);
+        assert.ok(String(call.prompt).includes("补充19"));
+        return { ...result(), output: { messages: ["充电麻烦这点猫也认喵，轮换电池更省心。"] } };
+      },
+    ]);
+    const reply = await turn(mock.dependencies, { userContext: { ...user, uid } });
+    assert.equal(reply.action, "send");
+    if (reply.action !== "send") continue;
+    assert.deepEqual(reply.messages, ["充电麻烦这点猫也认喵，轮换电池更省心。"]);
+    assert.equal(reply.metrics?.toolCalls.length, 20);
+    assert.equal(reply.metrics?.inputTokens, 22);
+    assert.equal(mock.calls.length, 2);
+  }
+});
+
+test("draft rescue also compresses excessive send_message calls", async () => {
+  const mock = scripted([
+    async (call) => {
+      for (let index = 0; index < 6; index++)
+        await runTool(call, "send_message", { text: `草稿回复${index}` });
+      return result(
+        "",
+        Array.from({ length: 6 }, () => "send_message"),
+      );
+    },
+    () => ({ ...result(), output: { messages: ["整理好的答案喵"] } }),
+  ]);
+  const reply = await rescueSendMessagesFromDraft({
+    userContext: user,
+    userMessage: "你好",
+    recentConversation: "",
+    recentMembers: [],
+    rawDraft: "草稿",
+    dependencies: mock.dependencies,
+  });
+  assert.deepEqual(reply?.messages, ["整理好的答案喵"]);
+  assert.equal(mock.calls.length, 2);
+});
+
+test("failed compression returns one notice without restarting tools or leaking pending messages", async () => {
+  const mock = scripted([
+    async (call) => {
+      for (let index = 0; index < 6; index++)
+        await runTool(call, "send_message", { text: `原队列${index}` });
+      return result(
+        "",
+        Array.from({ length: 6 }, () => "send_message"),
+      );
+    },
+    () => ({ ...result(), output: { messages: ["换行\n不合格"] } }),
+    () => {
+      throw new Error("compression unavailable");
+    },
+  ]);
+  const reply = await turn(mock.dependencies);
+  assert.equal(reply.action, "send");
+  if (reply.action === "send") assert.deepEqual(reply.messages, [REPLY_COMPRESSION_FAILURE]);
+  assert.equal(mock.calls.length, 3);
+});
+
+test("reset while compressing discards the prepared reply", async () => {
+  let generation = 0;
+  const mock = scripted([
+    async (call) => {
+      for (let index = 0; index < 6; index++)
+        await runTool(call, "send_message", { text: `回复${index}` });
+      return result(
+        "",
+        Array.from({ length: 6 }, () => "send_message"),
+      );
+    },
+    () => {
+      generation++;
+      return { ...result(), output: { messages: ["不应发出"] } };
+    },
+  ]);
+  mock.dependencies.knowledge!.knowledgeSnapshot = () => ({ generation, sourceFloorTs: 0 });
+  await assert.rejects(turn(mock.dependencies), /Conversation reset during reply compression/u);
+});
 
 test("send_images registers mixed real sources before sandbox cleanup, without invoking image generation", async () => {
   const png = createCanvas(32, 32).toBuffer("image/png");
