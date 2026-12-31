@@ -84,6 +84,8 @@ function createHarness(
   } satisfies GroupRuntimeDependencies["config"];
 
   const dependencies: GroupRuntimeDependencies = {
+    clearHistory: () => undefined,
+    resetRuntimeConversationSummary: async () => undefined,
     knowledgeSnapshot: () => ({ generation: 0, sourceFloorTs: 0 }),
     activeEventDirectory: () => "",
     config,
@@ -539,6 +541,76 @@ test("passive turns debounce to the latest turn, extend typing, and honor max de
   }
   await harness.tick(20);
   assert.deepEqual(order, ["two", "latest-2"]);
+});
+
+test("reset clears pending turns, command expiry timers, and history without stopping new work", async () => {
+  const cleared: string[] = [];
+  let resets = 0;
+  const harness = createHarness({
+    clearHistory: (groupId) => void cleared.push(groupId),
+    resetRuntimeConversationSummary: async () => {
+      resets++;
+    },
+  });
+  const order: string[] = [];
+  harness.runtime.schedulePassiveTurn({
+    label: "old-passive",
+    execute: async () => void order.push("old-passive"),
+  });
+  harness.runtime.scheduleCommandTurn({
+    label: "old-command",
+    execute: async () => void order.push("old-command"),
+    onExpired: async () => void order.push("expired"),
+  });
+  const revision = harness.runtime.getActivityRevision();
+  await harness.runtime.resetConversation();
+  await harness.tick(61_000);
+  await harness.drainMicrotasks();
+  assert.equal(order.length, 0);
+  assert.deepEqual(cleared, ["-100"]);
+  assert.equal(resets, 1);
+  assert.ok(harness.runtime.getActivityRevision() > revision);
+  assert.equal(harness.runtime.getStatusSnapshot().debouncing, false);
+  harness.runtime.scheduleCommandTurn({
+    label: "new-command",
+    execute: async (signal) => {
+      assert.equal(signal.aborted, false);
+      order.push("new-command");
+    },
+  });
+  await harness.drainMicrotasks();
+  assert.deepEqual(order, ["new-command"]);
+});
+
+test("reset aborts the active turn while keeping its lock until it drains", async () => {
+  const harness = createHarness();
+  const gate = deferred();
+  let activeSignal: AbortSignal | undefined;
+  const active = harness.runtime.runProactiveTurn(async (signal) => {
+    activeSignal = signal;
+    await gate.promise;
+  });
+  harness.runtime.schedulePassiveTurn({
+    label: "old-dirty",
+    execute: async () => assert.fail("old dirty turn survived reset"),
+  });
+  await harness.runtime.resetConversation();
+  assert.equal(activeSignal?.aborted, true);
+  assert.equal(harness.runtime.state.running, true);
+  assert.equal(harness.runtime.state.dirty, false);
+  let delivered = false;
+  harness.runtime.schedulePassiveTurn({
+    label: "new-passive",
+    execute: async (signal) => {
+      assert.equal(signal.aborted, false);
+      delivered = true;
+    },
+  });
+  assert.equal(delivered, false);
+  gate.resolve();
+  await active;
+  await harness.tick(50);
+  assert.equal(delivered, true);
 });
 
 test("a passive arrival during a running turn marks dirty and runs after a fresh debounce", async () => {

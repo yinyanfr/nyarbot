@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { GrammyError } from "grammy";
 import type { BotContext } from "./context.js";
 import type { ReplyAndTrackDependencies } from "./reply-and-track.js";
 
@@ -52,7 +53,7 @@ test("sends HTML with reply target and tracks exactly once", async () => {
   const setup = fixture(async (...args) => {
     calls.push(args);
   });
-  await setup.run(setup.ctx, "**hello**", 7, true, "command_help");
+  assert.equal(await setup.run(setup.ctx, "**hello**", 7, true, "command_help"), true);
   assert.deepEqual(calls, [
     ["<b>**hello**</b>", { parse_mode: "HTML", reply_parameters: { message_id: 7 } }],
   ]);
@@ -80,13 +81,19 @@ test("only delivered nighty/wake-up greeting text schedules supplementary voice"
     throw new Error("network");
   });
   failed.dependencies.scheduleGreetingVoice = () => assert.fail("undelivered greeting");
-  await failed.run(failed.ctx, "晚安安", 7, false, "command_nighty");
+  assert.equal(await failed.run(failed.ctx, "晚安安", 7, false, "command_nighty"), false);
 });
 test("falls back from rejected HTML to plain text", async () => {
   const calls: unknown[][] = [];
   const setup = fixture(async (...args) => {
     calls.push(args);
-    if (calls.length === 1) throw new Error("can't parse entities");
+    if (calls.length === 1)
+      throw new GrammyError(
+        "Bad Request",
+        { ok: false, error_code: 400, description: "Bad Request: can't parse entities" },
+        "sendMessage",
+        {},
+      );
   });
   await setup.run(setup.ctx, "hello", 7, true);
   assert.deepEqual(calls, [
@@ -94,6 +101,22 @@ test("falls back from rejected HTML to plain text", async () => {
     ["hello", { reply_parameters: { message_id: 7 } }],
   ]);
   assert.equal(setup.pushed.length, 1);
+});
+
+test("ambiguous delivery failures never trigger plain-text resend, including after removing a missing target", async () => {
+  for (const missingTarget of [false, true]) {
+    const calls: unknown[][] = [];
+    const setup = fixture(async (...args) => {
+      calls.push(args);
+      if (missingTarget && calls.length === 1) throw new Error("message to be replied not found");
+      throw new Error("network response lost after delivery");
+    });
+    assert.equal(await setup.run(setup.ctx, "hello", 9, true), false);
+    assert.equal(calls.length, missingTarget ? 2 : 1);
+    assert.ok(calls.every((args) => (args[1] as { parse_mode: string }).parse_mode === "HTML"));
+    assert.equal(setup.pushed.length, 0);
+    assert.equal(setup.touched(), 0);
+  }
 });
 
 test("retries missing HTML reply target without target", async () => {

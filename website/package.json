@@ -39,7 +39,8 @@
     "learn:workbook": "node examples/workbook/run.mjs"
   },
   "overrides": {
-    "css-what": "8.1.0"
+    "css-what": "8.1.0",
+    "domutils": "4.1.2"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.10",

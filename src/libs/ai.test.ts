@@ -623,6 +623,58 @@ test("reset during generation invalidates its result", async () => {
   await assert.rejects(turn(fake.dependencies), /reset during generation/);
 });
 
+test("reset or cancellation prevents every persistent tool from writing before result invalidation", async () => {
+  for (const cancel of [false, true]) {
+    let generation = 0;
+    const controller = new AbortController();
+    const tools: [string, object][] = [
+      [
+        "saveMemory",
+        { uid: "1", memory: "喜欢茶", kind: "preference", importance: 2, confidence: "fact" },
+      ],
+      ["setNickname", { uid: "1", nickname: "小明" }],
+      ["setTimezone", { uid: "1", timeZone: "Asia/Tokyo" }],
+      ["deleteMemory", { uid: "1", memoryId: "old" }],
+      ["writeDiary", { action: "create", observation: { event: "今天一起喝茶" } }],
+      ["writeDiary", { action: "update", targetId: "old", observation: { event: "更正" } }],
+      ["writeDiary", { action: "retract", targetId: "old" }],
+      ["saveBotRule", { content: "不要催睡", quote: "不要催睡", reason: "纠正" }],
+      ["retractBotRule", { id: "old" }],
+      ["rememberKnowledge", { record: {} }],
+    ];
+    const fake = scripted([
+      async (call) => {
+        if (cancel) controller.abort(new Error("test cancelled"));
+        else generation++;
+        for (const [name, input] of tools) {
+          assert.match(JSON.stringify(await runTool(call, name, input)), /重置|取消/);
+        }
+        return result();
+      },
+    ]);
+    const unexpectedWrite = async () => assert.fail("stale persistent write");
+    Object.assign(fake.dependencies, {
+      saveUserMemory: unexpectedWrite,
+      updateUserNickname: unexpectedWrite,
+      updateUserTimeZone: unexpectedWrite,
+      deleteUserMemory: unexpectedWrite,
+      createDiaryObservation: unexpectedWrite,
+      updateDiaryObservation: unexpectedWrite,
+      retractDiaryObservation: unexpectedWrite,
+    });
+    fake.dependencies.knowledge!.knowledgeSnapshot = () => ({ generation, sourceFloorTs: 0 });
+    fake.dependencies.knowledge!.rememberKnowledge = () => assert.fail("stale knowledge write");
+    await assert.rejects(
+      turn(fake.dependencies, {
+        abortSignal: controller.signal,
+        ruleActions: { save: unexpectedWrite, retract: unexpectedWrite },
+        knowledgeSource: { messageId: 1, uid: "1" },
+      }),
+      cancel ? /test cancelled/ : /reset during generation/,
+    );
+  }
+});
+
 test("compaction retries truncation and refuses ungrounded deletion of unresolved facts and definitions", async () => {
   const output = {
     topics: [],

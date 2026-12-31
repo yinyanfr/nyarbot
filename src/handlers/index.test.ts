@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import test from "node:test";
-import { Bot } from "grammy";
+import { Bot, GrammyError } from "grammy";
 import type { User } from "../global.d.js";
 import type { AiTurnDependencies, HandlerDependencies, StatusDependencies } from "./index.js";
 
@@ -63,7 +63,10 @@ function fixture(options: FixtureOptions = {}) {
     isDuplicateUpdate: () => options.duplicate ?? false,
     getOrCreateUser: async () => user,
     extractContent: async () => ({ urls: [], mediaRefs: [], stickerEmoji: "" }),
-    replyAndTrack: async (...args: unknown[]) => void replies.push(args),
+    replyAndTrack: async (...args: unknown[]) => {
+      replies.push(args);
+      return true;
+    },
     pushMessage: (...args: unknown[]) => void pushed.push(args),
     generateLoveResponse: async (...args: unknown[]) => {
       generated.push({ kind: "love", args });
@@ -91,7 +94,6 @@ function fixture(options: FixtureOptions = {}) {
     retractDiaryObservation: async () => ({ action: "retracted" }),
     updateDiaryObservation: async () => ({ action: "updated" }),
     getDiaryObservation: async () => null,
-    resetRuntimeConversationSummary: async () => undefined,
     upsertGroupMessage: async () => undefined,
     deleteStoredMessage: async () => false,
     recentMedia: {
@@ -99,6 +101,7 @@ function fixture(options: FixtureOptions = {}) {
       getHistory: () => [],
     },
     runtime: {
+      resetConversation: async () => undefined,
       beginIncomingActivity: () => {
         activities++;
         return () => releases++;
@@ -163,6 +166,7 @@ function fixture(options: FixtureOptions = {}) {
     generated,
     morningGreeted,
     apiCalls,
+    dependencies,
     activities: () => activities,
     releases: () => releases,
   };
@@ -454,7 +458,7 @@ test("roll command sends deterministic result shape and schedules a forced follo
   assert.equal(setup.releases(), 1);
 });
 
-test("rate-limited commands do not schedule model turns; dice results still work", async () => {
+test("rate-limited commands neither send dice results nor schedule model turns", async () => {
   const setup = fixture({ allowAiTrigger: false });
   for (const [index, command] of ["/love", "/shock", "/stroke", "/roll"].entries()) {
     await setup.bot.handleUpdate(
@@ -467,7 +471,7 @@ test("rate-limited commands do not schedule model turns; dice results still work
   }
   assert.equal(setup.scheduled.length, 0);
   assert.equal(setup.generated.length, 0);
-  assert.equal(setup.replies[0]?.[4], "command_roll");
+  assert.equal(setup.replies.length, 0);
 });
 
 test("invalid roll reports parser failure but still schedules contextual follow-up", async () => {
@@ -507,13 +511,16 @@ test("morning greeting merges into triggered AI turn and stands alone otherwise"
   await t.test("triggered", async () => {
     const setup = fixture({ user: sleepingUser });
     await setup.bot.handleUpdate(update({ text: "早", replyToBot: true }));
-    assert.equal(setup.morningGreeted.length, 1);
+    assert.equal(setup.morningGreeted.length, 0);
     assert.equal(setup.generated.length, 0);
     await setup.scheduled[0]!.execute();
     assert.match(
       String((setup.dispatched[0] as Record<string, unknown>).systemHint),
       /user_just_woke_up/,
     );
+    const dispatch = setup.dispatched[0] as { onMorningGreetingDelivered(): Promise<void> };
+    await dispatch.onMorningGreetingDelivered();
+    assert.equal(setup.morningGreeted.length, 1);
   });
   await t.test("passive", async () => {
     const setup = fixture({ user: sleepingUser });
@@ -523,8 +530,42 @@ test("morning greeting merges into triggered AI turn and stands alone otherwise"
       ["morning"],
     );
     assert.equal(setup.replies[0]?.[1], "morning response");
+    assert.equal(setup.morningGreeted.length, 1);
     assert.equal(setup.scheduled.length, 0);
   });
+});
+
+test("blocked, replaced, and undelivered greetings leave the wake-up greeting pending", async () => {
+  const user: User = {
+    uid: "2",
+    nickname: "Alice",
+    nightyTimestamp: Date.now() - 9 * 60 * 60 * 1000,
+  };
+  const blocked = fixture({ user, accepted: false, allowAiTrigger: false });
+  await blocked.bot.handleUpdate(update({ text: "早", replyToBot: true }));
+  assert.equal(blocked.morningGreeted.length, 0);
+  assert.equal(blocked.scheduled.length, 0);
+  assert.equal(blocked.generated.length, 0);
+
+  const replaced = fixture({ user });
+  await replaced.bot.handleUpdate(update({ text: "早", replyToBot: true }));
+  await replaced.bot.handleUpdate(update({ updateId: 2, text: "换个问题", replyToBot: true }));
+  assert.equal(replaced.morningGreeted.length, 0);
+  assert.equal(replaced.scheduled.length, 2);
+  await replaced.scheduled[1]!.execute();
+  assert.match(
+    String((replaced.dispatched[0] as { systemHint: string }).systemHint),
+    /user_just_woke_up/,
+  );
+
+  const failed = fixture({
+    user,
+    overrides: { replyAndTrack: async () => false },
+  });
+  await failed.bot.handleUpdate(update({ text: "早" }));
+  await failed.bot.handleUpdate(update({ updateId: 2, text: "醒了" }));
+  assert.equal(failed.morningGreeted.length, 0);
+  assert.equal(failed.generated.length, 2);
 });
 
 test("edited messages ignore passive corrections and dispatch accepted mentions", async () => {
@@ -938,14 +979,11 @@ test("private observation commands report rejected results and service exception
 
 test("private and group admin status/reset execute and contain service/reply failures", async () => {
   let resets = 0;
-  const setup = fixture({
-    overrides: {
-      resetRuntimeConversationSummary: async () => {
-        resets++;
-        throw new Error("reset failed");
-      },
-    },
-  });
+  const setup = fixture();
+  setup.dependencies.runtime.resetConversation = async () => {
+    resets++;
+    throw new Error("reset failed");
+  };
   await setup.bot.handleUpdate(privateCommand("/reset"));
   await setup.bot.handleUpdate(
     update({
@@ -1067,6 +1105,8 @@ test("nighty repetition is gated before voice generation and admins remain exemp
     let sleepWrites = 0;
     let notices = 0;
     const runtime = createGroupRuntime({
+      clearHistory: () => undefined,
+      resetRuntimeConversationSummary: async () => undefined,
       config: { ...config, runtimeUserBurstThreshold: 8, runtimeUserBurstWindowMs: 30_000 },
       knowledgeSnapshot: () => ({ generation: 0, sourceFloorTs: 0 }),
       activeEventDirectory: () => "",
@@ -1091,6 +1131,7 @@ test("nighty repetition is gated before voice generation and admins remain exemp
         replyAndTrack: async (_ctx, _text, _replyTo, _format, kind) => {
           if (kind === "command_nighty") voiceJobs++;
           else notices++;
+          return true;
         },
         setNightyTimestamp: async () => {
           sleepWrites++;
@@ -1385,6 +1426,13 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
     const count = (callCounts.get(method) ?? 0) + 1;
     callCounts.set(method, count);
     if (apiFailures[method]?.includes(count)) {
+      if (apiFailures.htmlParse?.includes(count))
+        throw new GrammyError(
+          "Bad Request",
+          { ok: false, error_code: 400, description: "Bad Request: can't parse entities" },
+          method,
+          {},
+        );
       throw new Error(
         apiFailures.missingReply?.includes(count)
           ? "message to be replied not found"
@@ -1429,7 +1477,10 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
     pickRandomStickerEmoji: () => "🐱",
     downloadTelegramFileAsDataUrl: async (path: string) => `data:${path}`,
     formatForTelegramHtml: (text: string) => `<b>${text}</b>`,
-    replyAndTrack: async (...args: unknown[]) => void replies.push(args),
+    replyAndTrack: async (...args: unknown[]) => {
+      replies.push(args);
+      return true;
+    },
     runtime: {
       loadContext: async () => ({
         summary: "summary",
@@ -1457,6 +1508,47 @@ function aiTurnFixture(results: unknown[], apiFailures: Record<string, number[]>
     });
   return { run, dependencies, ctx, generated, turns, recordedMessages, pushed, replies, apiCalls };
 }
+
+test("merged morning greeting state is updated only for confirmed greeting text", async () => {
+  for (const [text, fail, expected] of [
+    ["早安，Alice，昨晚睡得好吗？", false, 1],
+    ["**早安**，Alice。", false, 1],
+    ["早安，Alice，昨晚睡得好吗？", true, 0],
+    ["这题的答案是 42。", false, 0],
+  ] as const) {
+    let marked = 0;
+    const setup = aiTurnFixture(
+      [{ action: "send", messages: [text], stickerFileId: null }],
+      fail ? { sendMessage: [1] } : {},
+    );
+    setup.dependencies.formatForTelegramHtml = (value) =>
+      value.replace(/\*\*([^*]+)\*\*/gu, "<b>$1</b>");
+    await setup.run({
+      onMorningGreetingDelivered: async () => {
+        marked++;
+        assert.ok(setup.apiCalls.some((call) => call.method === "sendMessage"));
+      },
+    });
+    assert.equal(marked, expected);
+  }
+});
+
+test("AI text transport failures do not resend plain text, even after a missing reply target", async () => {
+  for (const missingTarget of [false, true]) {
+    const setup = aiTurnFixture([{ action: "send", messages: ["text"], stickerFileId: null }], {
+      sendMessage: missingTarget ? [1, 2] : [1],
+      ...(missingTarget ? { missingReply: [1] } : {}),
+    });
+    await setup.run();
+    const sends = setup.apiCalls.filter((call) => call.method === "sendMessage");
+    assert.equal(sends.length, missingTarget ? 2 : 1);
+    assert.ok(
+      sends.every((call) => (call.args[2] as { parse_mode: string }).parse_mode === "HTML"),
+    );
+    assert.equal(setup.recordedMessages.length, 0);
+    assert.equal(setup.turns[0]?.action, "error");
+  }
+});
 
 test("AI image delivery tracks only Telegram-confirmed photos and reports album failure", async () => {
   const image = {
@@ -1852,6 +1944,7 @@ test("AI turn handles Telegram fallback failures, file resolution, and generatio
   await t.test("HTML failure falls back to plain and resolves Telegram file", async () => {
     const setup = aiTurnFixture([{ action: "send", messages: ["plain"], stickerFileId: null }], {
       sendMessage: [1],
+      htmlParse: [1],
     });
     await setup.run({ mediaRefs: [{ type: "image", source: "current", fileId: "image" }] });
     const resolver = (setup.generated[0] as Record<string, unknown>)
@@ -1896,6 +1989,7 @@ test("AI turn handles Telegram fallback failures, file resolution, and generatio
       const setup = aiTurnFixture([{ action: "send", messages: ["reply"], stickerFileId: null }], {
         sendMessage: [1, 2],
         missingReply: [1],
+        htmlParse: [2],
       });
       await setup.run();
       assert.deepEqual(setup.apiCalls.filter((call) => call.method === "sendMessage")[2]?.args, [
@@ -1911,6 +2005,7 @@ test("AI turn handles Telegram fallback failures, file resolution, and generatio
     const setup = aiTurnFixture([{ action: "send", messages: ["reply"], stickerFileId: null }], {
       sendMessage: [1, 2],
       missingReply: [2],
+      htmlParse: [1],
     });
     await setup.run();
     assert.deepEqual(setup.apiCalls.filter((call) => call.method === "sendMessage")[2]?.args, [

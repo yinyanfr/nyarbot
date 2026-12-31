@@ -8,7 +8,6 @@ import {
   loadRecentRuntimeEvents,
   listDiaryObservationsByDate,
   retractDiaryObservation,
-  resetRuntimeConversationSummary,
   setNightyTimestamp,
   setMorningGreeted,
   countUsersWithMemories,
@@ -25,12 +24,7 @@ import {
   rescueSendMessagesFromDraft,
 } from "../libs/ai.js";
 import type { RichMediaRef } from "../libs/ai.js";
-import {
-  pushMessage,
-  getHistory,
-  formatHistoryAsContext,
-  clearHistory,
-} from "../libs/conversation-buffer.js";
+import { pushMessage, getHistory, formatHistoryAsContext } from "../libs/conversation-buffer.js";
 import {
   getStickerEmojiByFileId,
   getStickerFileId,
@@ -71,11 +65,13 @@ import type { DiaryObservationDraft } from "../libs/diary-observations.js";
 import { decideLocalAiRoute } from "./ai-routing.js";
 import { getDismissRetryCount } from "./ai-dispatch.js";
 import { telegramSignal } from "../libs/abort.js";
+import { isTelegramHtmlParseError } from "../libs/telegram-errors.js";
 import {
   voiceService,
   declinesVoice,
   isRepeatRequest,
   isVoiceRequest,
+  greetingVoice,
   type VoiceIntent,
 } from "../libs/voice.js";
 import {
@@ -189,6 +185,7 @@ async function sendTextMessageWithReplyFallback(params: {
       return await ctx.api.sendMessage(chatId, formatted, sendParams, telegramSignal(signal));
     }
   } catch (err) {
+    signal?.throwIfAborted();
     if (isReplyTargetMissingError(err) && replyToMessageId !== undefined) {
       logger.info(
         { replyToMessageId },
@@ -201,10 +198,13 @@ async function sendTextMessageWithReplyFallback(params: {
           { parse_mode: "HTML" },
           telegramSignal(signal),
         );
-      } catch {
+      } catch (retryErr) {
+        signal?.throwIfAborted();
+        if (!isTelegramHtmlParseError(retryErr)) throw retryErr;
         return sendPlain(false);
       }
     }
+    if (!isTelegramHtmlParseError(err)) throw err;
   }
 
   try {
@@ -614,6 +614,7 @@ async function sendAiMessages(
     voice?: VoiceIntent;
     images?: OutgoingImage[];
     signal?: AbortSignal;
+    onMorningGreetingDelivered?: () => Promise<void>;
   },
   dependencies: AiTurnDependencies,
 ): Promise<{ messages: string[]; stickerFileId: string | null }> {
@@ -670,6 +671,12 @@ async function sendAiMessages(
         });
         sentMessages.push(part.text);
         await trackText(part.text, receipt);
+        const visibleText = part.html?.replace(/<[^>]*>/gu, "") ?? part.text;
+        if (params.onMorningGreetingDelivered && greetingVoice([visibleText])?.kind === "morning") {
+          await params.onMorningGreetingDelivered().catch((err: unknown) => {
+            logger.warn({ err }, "failed to persist delivered morning greeting");
+          });
+        }
       }
     } catch (err) {
       logger.warn({ err, i }, "sendAiMessages: failed to send message");
@@ -849,6 +856,7 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
     forceReply?: boolean;
     dismissFallbackMessages?: string[];
     abortSignal?: AbortSignal;
+    onMorningGreetingDelivered?: () => Promise<void>;
   }): Promise<void> {
     const {
       ctx,
@@ -1223,6 +1231,9 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
                   ? dismissFallbackMessages
                   : [INCOMPLETE_TASK_REPLY],
                 stickerFileId: null,
+                ...(params.onMorningGreetingDelivered
+                  ? { onMorningGreetingDelivered: params.onMorningGreetingDelivered }
+                  : {}),
                 ...(abortSignal ? { signal: abortSignal } : {}),
               },
               dependencies,
@@ -1235,6 +1246,9 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
                 replyToMessageId,
                 messages: dismissFallbackMessages,
                 stickerFileId: null,
+                ...(params.onMorningGreetingDelivered
+                  ? { onMorningGreetingDelivered: params.onMorningGreetingDelivered }
+                  : {}),
                 ...(abortSignal ? { signal: abortSignal } : {}),
               },
               dependencies,
@@ -1269,6 +1283,9 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
                 stickerFileId: rescued?.messages.length
                   ? null
                   : dependencies.getStickerFileId(fallbackEmoji),
+                ...(params.onMorningGreetingDelivered
+                  ? { onMorningGreetingDelivered: params.onMorningGreetingDelivered }
+                  : {}),
                 ...(abortSignal ? { signal: abortSignal } : {}),
               },
               dependencies,
@@ -1358,6 +1375,9 @@ export function createHandleAiTurn(dependencies: AiTurnDependencies = defaultAiT
           replyToMessageId,
           messages: result.messages,
           stickerFileId: result.stickerFileId,
+          ...(params.onMorningGreetingDelivered
+            ? { onMorningGreetingDelivered: params.onMorningGreetingDelivered }
+            : {}),
           ...(result.voice ? { voice: result.voice } : {}),
           ...(result.images ? { images: result.images } : {}),
           ...(abortSignal ? { signal: abortSignal } : {}),
@@ -1496,13 +1516,16 @@ export interface HandlerDependencies {
   retractDiaryObservation: typeof retractDiaryObservation;
   updateDiaryObservation: typeof updateDiaryObservation;
   getDiaryObservation: typeof getDiaryObservation;
-  resetRuntimeConversationSummary: typeof resetRuntimeConversationSummary;
   upsertGroupMessage: typeof upsertGroupMessage;
   deleteStoredMessage: typeof deleteStoredMessage;
   recentMedia: RecentMediaDependencies;
   runtime: Pick<
     typeof groupRuntime,
-    "beginIncomingActivity" | "ingestUserMessage" | "schedulePassiveTurn" | "scheduleCommandTurn"
+    | "beginIncomingActivity"
+    | "ingestUserMessage"
+    | "schedulePassiveTurn"
+    | "scheduleCommandTurn"
+    | "resetConversation"
   >;
   handleAiTurn: typeof handleAiTurn;
 }
@@ -1527,7 +1550,6 @@ const defaultHandlerDependencies: HandlerDependencies = {
   retractDiaryObservation,
   updateDiaryObservation,
   getDiaryObservation,
-  resetRuntimeConversationSummary,
   upsertGroupMessage,
   deleteStoredMessage,
   recentMedia: defaultRecentMediaDependencies,
@@ -1577,15 +1599,16 @@ export function setupHandlers(
   ): Promise<void> {
     const accepted = dependencies.runtime.scheduleCommandTurn({
       ...turn,
-      onExpired: (signal) =>
-        dependencies.replyAndTrack(
+      onExpired: async (signal) => {
+        await dependencies.replyAndTrack(
           ctx,
           "刚才排队太久了，可以再试一次喵。",
           messageId,
           false,
           "normal",
           signal,
-        ),
+        );
+      },
     });
     if (!accepted) await dependencies.replyAndTrack(ctx, "现在有点忙，稍后再试喵。", messageId);
   }
@@ -1640,8 +1663,7 @@ export function setupHandlers(
       }
 
       if (matchCommand(privEntities, privText, "/reset", botUsername)) {
-        clearHistory(config.tgGroupId);
-        await dependencies.resetRuntimeConversationSummary().catch((err: unknown) => {
+        await dependencies.runtime.resetConversation().catch((err: unknown) => {
           logger.warn({ err }, "private /reset runtime summary clear failed");
         });
         await ctx.reply(pickResetReply()).catch((err: unknown) => {
@@ -1903,8 +1925,6 @@ export function setupHandlers(
         dismissFallbackMessages = ["连骰子格式都能写歪，你是想先把我绕晕吗喵。"];
       }
 
-      await dependencies.replyAndTrack(ctx, resultText, msg.message_id, false, "command_roll");
-
       try {
         const sender = getMessageSender(msg);
         const user = await dependencies.getOrCreateUser(sender.uid, sender.name);
@@ -1953,6 +1973,7 @@ export function setupHandlers(
           triggered: true,
         });
         if (!runtimeDecision.allowAiTrigger) return;
+        await dependencies.replyAndTrack(ctx, resultText, msg.message_id, false, "command_roll");
 
         const userMessage = buildUserMessage({
           rawText,
@@ -2168,8 +2189,7 @@ export function setupHandlers(
         await dependencies.replyAndTrack(ctx, "哼，这是主人才能用的命令喵~", msg.message_id);
         return;
       }
-      clearHistory(config.tgGroupId);
-      await dependencies.resetRuntimeConversationSummary().catch((err: unknown) => {
+      await dependencies.runtime.resetConversation().catch((err: unknown) => {
         logger.warn({ err }, "group /reset runtime summary clear failed");
       });
       await dependencies.replyAndTrack(
@@ -2178,6 +2198,20 @@ export function setupHandlers(
         msg.message_id,
         false,
         "command_reset",
+      );
+      return;
+    }
+
+    if (
+      !runtimeDecision.accepted ||
+      ((isMentioned || isRepliedToBot) && !runtimeDecision.allowAiTrigger)
+    ) {
+      logger.info(
+        {
+          ignoredReason: runtimeDecision.ignoredReason,
+          runtimeStatus: runtimeDecision.lateBindingStatus,
+        },
+        "runtime blocked AI trigger",
       );
       return;
     }
@@ -2193,15 +2227,20 @@ export function setupHandlers(
     if (needsMorningGreet) {
       if (isMentioned || isRepliedToBot) {
         // Merged path: AI reply will include the greeting opener.
-        await dependencies.setMorningGreeted(user.uid, now);
         systemHint =
           "<system_hint><event>user_just_woke_up</event><rule>回答开头先说一句自然亲切的早安，再回答问题</rule></system_hint>";
       } else {
         // Standalone path: send greeting, then fall through to return.
         try {
           const greeting = await dependencies.generateMorningGreeting(user);
-          await dependencies.setMorningGreeted(user.uid, now);
-          await dependencies.replyAndTrack(ctx, greeting, msg.message_id, true, "morning_greeting");
+          const delivered = await dependencies.replyAndTrack(
+            ctx,
+            greeting,
+            msg.message_id,
+            true,
+            "morning_greeting",
+          );
+          if (delivered) await dependencies.setMorningGreeted(user.uid, Date.now());
         } catch (err) {
           logger.error({ err, uid: user.uid }, "failed to send morning greeting");
         }
@@ -2210,16 +2249,6 @@ export function setupHandlers(
 
     // 11. If the bot wasn't pinged, we're done.
     if (!isMentioned && !isRepliedToBot) return;
-    if (!runtimeDecision.allowAiTrigger) {
-      logger.info(
-        {
-          ignoredReason: runtimeDecision.ignoredReason,
-          runtimeStatus: runtimeDecision.lateBindingStatus,
-        },
-        "runtime blocked AI trigger",
-      );
-      return;
-    }
 
     // Reset proactive cooldown immediately to prevent double-reply.
     touchBotActivity();
@@ -2254,6 +2283,12 @@ export function setupHandlers(
           user,
           userMessage,
           systemHint,
+          ...(needsMorningGreet
+            ? {
+                onMorningGreetingDelivered: () =>
+                  dependencies.setMorningGreeted(user.uid, Date.now()),
+              }
+            : {}),
           isMentioned,
           isRepliedToBot,
           mediaRefs,

@@ -9,6 +9,7 @@ import {
   loadRecentRuntimeEvents,
   loadRecentTurnRecords,
   loadRuntimeGroupState,
+  resetRuntimeConversationSummary,
   type RuntimeEventRecord,
   type RuntimeGroupStateDoc,
   type RuntimeMediaRef,
@@ -18,6 +19,7 @@ import {
 import { generateConversationCompaction } from "./ai.js";
 import { logger } from "./logger.js";
 import { knowledgeMaintenanceContext, knowledgeSnapshot } from "../services/knowledge.js";
+import { clearHistory } from "./conversation-buffer.js";
 
 type Timer = ReturnType<typeof setTimeout>;
 const MESSAGE_CONTENT_SIGNATURE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -53,6 +55,8 @@ interface RuntimeLogger {
 }
 
 export interface GroupRuntimeDependencies {
+  clearHistory: typeof clearHistory;
+  resetRuntimeConversationSummary: typeof resetRuntimeConversationSummary;
   knowledgeSnapshot: typeof knowledgeSnapshot;
   activeEventDirectory: typeof knowledgeMaintenanceContext;
   config: RuntimeConfig;
@@ -72,6 +76,8 @@ export interface GroupRuntimeDependencies {
 }
 
 const productionDependencies: GroupRuntimeDependencies = {
+  clearHistory,
+  resetRuntimeConversationSummary,
   knowledgeSnapshot,
   activeEventDirectory: knowledgeMaintenanceContext,
   config,
@@ -251,6 +257,7 @@ class SingleGroupRuntime {
   private readonly queuedCommandTurns: QueuedCommand[] = [];
   private readonly pendingCommandNotices = new Set<Promise<void>>();
   private readonly shutdown = new AbortController();
+  private conversation = new AbortController();
   private runningTurn: Promise<void> | undefined;
   private compacting = false;
   private compactRetryAt = 0;
@@ -259,6 +266,19 @@ class SingleGroupRuntime {
   private initialized = false;
 
   constructor(private readonly dependencies: GroupRuntimeDependencies) {}
+
+  async resetConversation(): Promise<void> {
+    this.conversation.abort(new Error("Conversation reset"));
+    this.conversation = new AbortController();
+    this.clearTimers();
+    this.pendingTurn = null;
+    this.state.dirty = false;
+    for (const turn of this.queuedCommandTurns) this.dependencies.clearTimeout(turn.timer);
+    this.queuedCommandTurns.length = 0;
+    this.activityRevision++;
+    this.dependencies.clearHistory(this.dependencies.config.tgGroupId);
+    await this.dependencies.resetRuntimeConversationSummary();
+  }
 
   async close(): Promise<void> {
     this.shutdown.abort();
@@ -271,7 +291,7 @@ class SingleGroupRuntime {
 
   private runTurn(execute: ScheduledTurn["execute"]): Promise<void> {
     this.shutdown.signal.throwIfAborted();
-    const turn = execute(this.shutdown.signal);
+    const turn = execute(AbortSignal.any([this.shutdown.signal, this.conversation.signal]));
     this.runningTurn = turn.then(
       () => undefined,
       () => undefined,
@@ -550,7 +570,7 @@ class SingleGroupRuntime {
         this.queuedCommandTurns.splice(index, 1);
         if (!queued.onExpired || this.shutdown.signal.aborted) return;
         const notice = queued
-          .onExpired(this.shutdown.signal)
+          .onExpired(AbortSignal.any([this.shutdown.signal, this.conversation.signal]))
           .catch((err: unknown) => {
             if (!this.shutdown.signal.aborted)
               this.dependencies.logger.warn(

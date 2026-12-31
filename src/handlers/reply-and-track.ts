@@ -9,6 +9,7 @@ import { groupRuntime } from "../libs/group-runtime.js";
 import { telegramSignal } from "../libs/abort.js";
 import { InputFile } from "grammy";
 import { voiceService, type GreetingKind } from "../libs/voice.js";
+import { isTelegramHtmlParseError } from "../libs/telegram-errors.js";
 
 function isReplyTargetMissingError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
@@ -24,6 +25,7 @@ function isReplyTargetMissingError(err: unknown): boolean {
  * When `formatMarkdown` is true, the text is converted from Markdown to
  * Telegram HTML and sent with parse_mode "HTML". If Telegram rejects the
  * formatted version (e.g. malformed tags), it falls back to plain text.
+ * Returns true only after a confirmed send; ambiguous failures are not resent.
  */
 export interface ReplyAndTrackDependencies {
   pushMessage: typeof pushMessage;
@@ -41,7 +43,7 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
     formatMarkdown = false,
     kind: HistoryEntryKind = "normal",
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const push = () => {
       dependencies.pushMessage(
         config.tgGroupId,
@@ -75,7 +77,7 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
         }
         await ctx.reply(formatted, htmlOpts, telegramSignal(signal));
         push();
-        return;
+        return true;
       } catch (err) {
         if (isReplyTargetMissingError(err) && replyToMessageId !== undefined) {
           logger.info(
@@ -85,14 +87,23 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
           try {
             await ctx.reply(formatted, { parse_mode: "HTML" }, telegramSignal(signal));
             push();
-            return;
+            return true;
           } catch (retryErr) {
+            if (!isTelegramHtmlParseError(retryErr)) {
+              logger.warn({ err: retryErr }, "replyAndTrack: HTML delivery unconfirmed");
+              return false;
+            }
+            replyToMessageId = undefined;
             logger.warn(
               { err: retryErr },
               "replyAndTrack: HTML send without reply failed, falling back to plain text",
             );
           }
         } else {
+          if (!isTelegramHtmlParseError(err)) {
+            logger.warn({ err }, "replyAndTrack: HTML delivery unconfirmed");
+            return false;
+          }
           logger.warn({ err }, "replyAndTrack: HTML reply failed, falling back to plain text");
         }
       }
@@ -115,14 +126,15 @@ export function createReplyAndTrack(dependencies: ReplyAndTrackDependencies) {
           await ctx.reply(text, undefined, telegramSignal(signal));
         } catch (retryErr) {
           logger.warn({ err: retryErr }, "replyAndTrack: plain-text send without reply failed");
-          return;
+          return false;
         }
       } else {
         logger.warn({ err }, "replyAndTrack: reply failed");
-        return;
+        return false;
       }
     }
     push();
+    return true;
   };
 }
 

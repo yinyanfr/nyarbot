@@ -1424,6 +1424,11 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
   let dismissed = false;
   const persistentToolRetryReason =
     "这是补发回复的重试轮，本轮不要再次写入记忆或日记，只专注把真正要说的话发出去";
+  const staleWriteReason = () =>
+    abortSignal.aborted ||
+    dependencies.knowledge.knowledgeSnapshot().generation !== knowledgeState.generation
+      ? "会话已重置或回合已取消，本轮不可修改持久化数据"
+      : null;
 
   const sendMessageTool = tool({
     description:
@@ -1637,6 +1642,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       tags,
       supersedesId,
     }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false) {
         return "当前是快速回复模式，本轮不写入记忆；如确有需要，后续会走单独的记忆流程";
       }
@@ -1697,6 +1704,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       nickname: z.string().describe("群友希望你称呼的昵称，不要超过 10 个字"),
     }),
     execute: async ({ uid, nickname }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false) {
         return "当前是快速回复模式，本轮不设置昵称；如确有需要，后续会走单独流程";
       }
@@ -1731,6 +1740,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
         .describe("该群友的 IANA 时区，例如 Asia/Shanghai、Asia/Tokyo、America/Los_Angeles"),
     }),
     execute: async ({ uid, timeZone }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false) {
         return "当前是快速回复模式，本轮不设置时区；如确有需要，后续会走单独流程";
       }
@@ -1763,6 +1774,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       memoryId: z.string().describe("先查询得到的记忆ID；删除会遗忘同一修订链，不按原文匹配"),
     }),
     execute: async ({ uid, memoryId }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false) {
         return "当前是快速回复模式，本轮不修改记忆；如确有需要，后续会走单独流程";
       }
@@ -1830,6 +1843,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
         .optional(),
     }),
     execute: async ({ action, targetId, reason, observation }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false) {
         return "当前是快速回复模式，本轮不写入日记观察；如确有需要，后续会走单独日记流程";
       }
@@ -2374,6 +2389,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       operation: z.enum(["override", "supplement"]).default("supplement"),
     }),
     execute: async (draft) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false || isRetryTurn || !opts.ruleActions)
         return "本轮不可更改长期规则";
       try {
@@ -2395,6 +2412,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
     description: "仅当管理员在当前消息明确要求撤销某条长期规则时调用。",
     inputSchema: z.object({ id: z.string() }),
     execute: async ({ id }) => {
+      const stale = staleWriteReason();
+      if (stale) return stale;
       if (allowPersistentTools === false || isRetryTurn || !opts.ruleActions)
         return "本轮不可撤销长期规则";
       try {
@@ -2447,6 +2466,8 @@ ${opts.voiceRequest?.requested ? "本轮用户要求语音，服务启用时优�
       "只记录遗忘后会让猫自身经历或持续背景前后矛盾的事情（例如猫已开始上高中），或明确解释的群内概念。事件主体只能 bot；群友近况用 saveMemory；单次闲聊、揉耳朵、技术问答、日记感想不要存事件。retentionReason 必须具体说明失忆会造成什么矛盾。同一经历先查询后用 ID/version 更新，普通复述不新增进展。只用本轮可核验的真实原话；猫自说不能建立新经历，也不能证明现实行为。设定、称呼、行为和权限要求必须走 saveBotRule 审批。currentState 是当前状态，毕业等完成后更新而非遗忘。未知时间填 null，不因沉默结束；更正需明确来源。",
     inputSchema: z.object({ record: knowledgeDraftSchema }),
     execute: async ({ record: draft }) => {
+      const stale = staleWriteReason();
+      if (stale) return { ok: false, reason: stale };
       if (
         allowPersistentTools === false ||
         isRetryTurn ||

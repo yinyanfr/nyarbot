@@ -9,8 +9,6 @@ import { groupRuntime } from "../libs/group-runtime.js";
 import { getProactiveHealthSnapshot } from "../libs/proactive.js";
 import { generateDiaryForDate, retryAndPublishDiary } from "../libs/diary.js";
 import { generateWordcloudPreviewForDateWithRetry } from "../libs/wordcloud.js";
-import { clearHistory } from "../libs/conversation-buffer.js";
-import { resetRuntimeConversationSummary } from "../services/persistence.js";
 import { voiceService, validateVoice } from "../libs/voice.js";
 import { indexKnowledgeBatch } from "../services/knowledge-index.js";
 import { configuredMemorySearch } from "../services/memory-embeddings.js";
@@ -143,8 +141,7 @@ export async function startAdminServer(controls: AdminControls, now = Date.now) 
       case "reset":
         if (groupRuntime.getStatusSnapshot().running || groupRuntime.getStatusSnapshot().debouncing)
           throw new AdminError(409, "机器人正忙，请稍后重试");
-        clearHistory(config.tgGroupId);
-        await resetRuntimeConversationSummary();
+        await groupRuntime.resetConversation();
         return { reset: true };
       case "diagnostics":
         return {
